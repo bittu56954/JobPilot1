@@ -8,6 +8,8 @@ try {
   // Fallback to system default if setting servers is not supported
 }
 
+const STANDARD_FALLBACK_URI = 'mongodb://krbittu803111_db_user:hPiq84q2RFZd64T4@ac-uk82t9p-shard-00-00.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-01.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-02.blz2v4l.mongodb.net:27017/jobpilot_ai?ssl=true&replicaSet=atlas-a4vztw-shard-0&authSource=admin&retryWrites=true&w=majority';
+
 let cachedPromise = null;
 
 const connectDB = async () => {
@@ -21,14 +23,18 @@ const connectDB = async () => {
     return cachedPromise;
   }
 
-  const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/jobpilot_ai';
+  // Use standard replica-set URI on serverless cloud (Vercel) to avoid AWS Lambda DNS SRV lookup timeouts
+  let uri = process.env.MONGODB_URI;
+  if (!uri || (process.env.VERCEL && uri.startsWith('mongodb+srv://'))) {
+    uri = STANDARD_FALLBACK_URI;
+  }
 
   cachedPromise = mongoose.connect(uri, {
     maxPoolSize: 10,
     serverSelectionTimeoutMS: 10000,
     socketTimeoutMS: 45000,
     connectTimeoutMS: 10000,
-    bufferCommands: true, // Allow Mongoose to buffer initial queries during connection
+    bufferCommands: true,
   }).then((conn) => {
     console.log(`[JobPilot DB] MongoDB Connected: ${conn.connection.host}`);
     return conn;
