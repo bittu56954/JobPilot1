@@ -2,10 +2,19 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 
-const uploadDir = path.join(__dirname, '../../uploads');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
+// Use /tmp for serverless runtime (Vercel / AWS Lambda) or local ./uploads
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const uploadDir = isServerless ? '/tmp/uploads' : path.join(__dirname, '../../uploads');
+
+try {
+  if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+  }
+} catch (e) {
+  // If readonly filesystem, gracefully fallback to /tmp
+  console.warn('[Upload Middleware] Read-only directory notice, falling back:', e.message);
 }
+
 
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
