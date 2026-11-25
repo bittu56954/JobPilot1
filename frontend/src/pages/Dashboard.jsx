@@ -3,6 +3,7 @@ import {
   Send,
   Upload,
   RefreshCw,
+  Play,
   FileText,
   CheckCircle2,
   Clock,
@@ -211,6 +212,24 @@ const Dashboard = () => {
             >
               Automation: {summary?.automation?.isEnabled ? 'Enabled' : 'Disabled'} • {summary?.automation?.automationStatus || 'Scheduled'}
             </span>
+            <button
+              onClick={async () => {
+                try {
+                  const res = await api.post('/naukri/toggle', { naukriEnabled: true });
+                  if (res.data?.success) {
+                    addToast('Naukri Auto-Apply started! Continuous genuine applying active.', 'success');
+                    fetchDashboardData();
+                  }
+                } catch (err) {
+                  addToast(err.response?.data?.message || err.message, 'error');
+                }
+              }}
+              className="btn btn-primary btn-sm"
+              style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700 }}
+              title="Start genuine auto-apply immediately on Naukri connected account"
+            >
+              <Play size={14} /> Start Auto-Apply
+            </button>
             <button onClick={fetchDashboardData} className="btn btn-secondary btn-sm" disabled={loading}>
               <RefreshCw size={15} className={loading ? 'animate-spin' : ''} /> Refresh
             </button>

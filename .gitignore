@@ -11,6 +11,13 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+# Temporary browser profiles, scratch files, and user uploads
+scratch/
+backend/scratch/
+backend/uploads/
+uploads/
+naukri_browser_profile*
+*.pem
 *.local
 
 # Editor directories and files
@@ -36,11 +43,3 @@ backend/.env.*
 !backend/.env.example
 *.env
 *.env.*
-
-# Temporary browser profiles, scratch files, and user uploads
-scratch/
-backend/scratch/
-backend/uploads/
-uploads/
-naukri_browser_profile*
-*.pem

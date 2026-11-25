@@ -16,14 +16,32 @@ async function triggerAgent() {
   console.log('[ContinuousRunner] Connecting to MongoDB...');
   await connectDB();
   
-  // Find current active user
-  const user = await User.findOne({ email: 'bittu@gmail.com' }) || await User.findOne().sort({ createdAt: -1 });
+  // Find target user from command line argument OR find all users with naukri connected
+  const targetEmail = process.argv[2] || process.env.ACTIVE_RUNNER_EMAIL;
+  let user = null;
+  if (targetEmail) {
+    user = await User.findOne({ email: targetEmail });
+  }
+
+  if (!user) {
+    // Pick the most recently active or logged-in user with an active connection
+    const JobPlatformConnection = require('../src/models/JobPlatformConnection');
+    const activeConn = await JobPlatformConnection.findOne({ platformKey: 'naukri', authorizationStatus: 'connected' }).sort({ lastUpdated: -1 });
+    if (activeConn) {
+      user = await User.findById(activeConn.userId);
+    }
+  }
+
+  if (!user) {
+    user = await User.findOne().sort({ updatedAt: -1 });
+  }
+
   if (!user) {
     console.error('[ContinuousRunner] No user found in database!');
     process.exit(1);
   }
   
-  console.log(`[ContinuousRunner] Initializing 5-hour continuous silent background runner for: ${user.email} (${user._id})`);
+  console.log(`[ContinuousRunner] Initializing continuous background runner for active user: ${user.name} (${user.email} - ${user._id})`);
   
   try {
     await naukriService.startContinuousRunner(user._id, {

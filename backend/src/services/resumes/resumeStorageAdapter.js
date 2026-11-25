@@ -13,17 +13,10 @@
 
 const fs = require('fs');
 const path = require('path');
-const os = require('os');
 
-const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-const uploadBaseDir = isServerless ? path.join(os.tmpdir(), 'uploads') : path.resolve(__dirname, '../../../uploads');
-
-try {
-  if (!fs.existsSync(uploadBaseDir)) {
-    fs.mkdirSync(uploadBaseDir, { recursive: true });
-  }
-} catch (err) {
-  console.warn('[ResumeStorageAdapter] Upload directory notice:', err.message);
+const uploadBaseDir = path.resolve(__dirname, '../../../uploads');
+if (!fs.existsSync(uploadBaseDir)) {
+  fs.mkdirSync(uploadBaseDir, { recursive: true });
 }
 
 function getStorageType() {

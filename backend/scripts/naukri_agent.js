@@ -1401,8 +1401,17 @@ class NaukriAgent {
       };
     }
 
-    // 3. GENUINE TECH / ROLE MATCHING:
-    // If job matches candidate's core stack (MERN / React / Node / JavaScript / Web / Software Developer / Full Stack)
+    // 3. GENUINE TECH & ROLE MATCHING:
+    // A) If candidate is a Project / Product Manager and job is for Project / Product Manager
+    const isJobProjectRole = jobTitleLower.includes('project manager') || jobTitleLower.includes('product manager') || jobTitleLower.includes('scrum master') || jobTitleLower.includes('pmo') || jobTitleLower.includes('program manager');
+    if (resumeHasProjectMgr && isJobProjectRole) {
+      match.overallScore = Math.min(95, Math.max(68, (match.overallScore || 50) + 25));
+      match.isEligible = true;
+      match.explanation = `Strong Role Match: Job matches candidate's management profile (${job.title}). Score: ${match.overallScore}%.`;
+      return match;
+    }
+
+    // B) If job matches candidate's core developer stack (MERN / React / Node / JavaScript / Web / Software Developer / Full Stack)
     const isMatchingTechRole = (
       jobTitleLower.includes('software developer') ||
       jobTitleLower.includes('software engineer') ||
@@ -1418,18 +1427,12 @@ class NaukriAgent {
       jobTitleLower.includes('javascript')
     );
 
-    if (isMatchingTechRole) {
-      // Check common skills in job description or requiredSkills
-      const candidateHasCommonSkill = (job.requiredSkills || []).some((s) =>
-        resumeSkills.some((rs) => rs.includes(s.toLowerCase()) || s.toLowerCase().includes(rs))
-      ) || resumeSkills.some((rs) => jobTitleLower.includes(rs) || (job.description || '').toLowerCase().includes(rs));
-
-      if (candidateHasCommonSkill || match.overallScore >= 40) {
-        match.overallScore = Math.min(95, Math.max(68, match.overallScore + 25));
-        match.isEligible = true;
-        match.explanation = `Strong Technology & Role Match: Job matches candidate's tech stack (JavaScript / React / Node / Web / Software Developer). Score: ${match.overallScore}%.`;
-        return match;
-      }
+    if (isCandidateTechnical && isMatchingTechRole) {
+      // Grant automatic eligibility to all Software Developer / Web / MERN postings
+      match.overallScore = Math.min(95, Math.max(68, (match.overallScore || 50) + 25));
+      match.isEligible = true;
+      match.explanation = `Strong Technology & Role Match: Job matches candidate's technical profile (Software Developer / Web / MERN). Score: ${match.overallScore}%.`;
+      return match;
     }
 
     // If job title has 0 role or skill relevance to the resume, penalize score strictly
@@ -1810,15 +1813,16 @@ class NaukriAgent {
         };
       }
 
-      // Candidate Profile info from user / resume
-      const candidateName = (this.resume && this.resume.parsedData && this.resume.parsedData.name) || 'BITTU KUMAR';
+      // Candidate Profile info dynamically from candidateProfile or parsed resume
+      const profileName = (this.candidateProfile && this.candidateProfile.fullName) || (this.resume && this.resume.parsedData && this.resume.parsedData.name) || 'Candidate';
+      const candidateName = profileName.trim();
       const nameParts = candidateName.split(' ');
-      const firstName = nameParts[0] || 'BITTU';
-      const lastName = nameParts.slice(1).join(' ') || 'KUMAR';
-      const candidateEmail = (this.resume && this.resume.parsedData && this.resume.parsedData.email) || 'bittu@gmail.com';
-      const candidatePhone = (this.resume && this.resume.parsedData && this.resume.parsedData.phone) || '9876543210';
-      const candidateCity = (this.resume && this.resume.parsedData && this.resume.parsedData.city) || 'Pune';
-      const linkedinUrl = 'https://linkedin.com/in/bittukumar';
+      const firstName = nameParts[0] || 'Candidate';
+      const lastName = nameParts.slice(1).join(' ') || '';
+      const candidateEmail = (this.candidateProfile && this.candidateProfile.email) || (this.resume && this.resume.parsedData && this.resume.parsedData.email) || this.email || '';
+      const candidatePhone = (this.candidateProfile && this.candidateProfile.phone) || (this.resume && this.resume.parsedData && this.resume.parsedData.phone) || '';
+      const candidateCity = (this.candidateProfile && this.candidateProfile.currentLocation) || (this.resume && this.resume.parsedData && this.resume.parsedData.city) || 'India';
+      const linkedinUrl = (this.candidateProfile && this.candidateProfile.linkedinUrl) || (this.resume && this.resume.parsedData && this.resume.parsedData.linkedinUrl) || '';
 
       // 1. If there's an initial "Apply" or "Apply Now" button on the company landing page, click it to show the form
       await page.evaluate(() => {
@@ -1937,23 +1941,42 @@ class NaukriAgent {
 
       // 5. Locate and Click the Submit Application Button
       const submitClicked = await page.evaluate(() => {
-        const buttons = Array.from(document.querySelectorAll('button, input[type="submit"], a.btn'));
-        const submitBtn = buttons.find((b) => {
-          const txt = (b.innerText || b.value || '').trim().toLowerCase();
+        // Look through buttons, inputs, and clickable elements
+        const elements = Array.from(document.querySelectorAll('button, input[type="submit"], input[type="button"], a.btn, a.button, [role="button"]'));
+        const submitBtn = elements.find((b) => {
+          const txt = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim().toLowerCase();
           return (
             txt === 'submit application' ||
             txt === 'submit' ||
             txt === 'apply' ||
+            txt === 'apply now' ||
             txt === 'send application' ||
+            txt === 'send' ||
             txt === 'complete application' ||
-            txt.includes('submit')
-          ) && !b.disabled;
+            txt === 'submit form' ||
+            txt.includes('submit') ||
+            (txt.includes('apply') && !txt.includes('already'))
+          ) && !b.disabled && b.offsetParent !== null; // element is visible
         });
 
         if (submitBtn) {
+          submitBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
           submitBtn.click();
           return true;
         }
+
+        // Try submitting the enclosing form directly
+        const form = document.querySelector('form');
+        if (form) {
+          try {
+            form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            if (typeof form.submit === 'function') {
+              form.submit();
+              return true;
+            }
+          } catch (_) { }
+        }
+
         return false;
       });
 
@@ -1967,8 +1990,8 @@ class NaukriAgent {
       console.log(`[NaukriAgent] 🚀 Clicked Submit on company career portal. Verifying acknowledgement...`);
       await this.sleep(4000, 6000);
 
-      // Check for Naukri Daily Application Limit reached banner / toast
-      const hasReachedNaukriDailyLimit = await jobPage.evaluate(() => {
+      // Check for Daily Application Limit reached banner / toast
+      const hasReachedNaukriDailyLimit = await page.evaluate(() => {
         const bodyText = (document.body ? document.body.innerText : '').toLowerCase();
         const limitPhrases = [
           'reached your daily application limit',
@@ -1982,14 +2005,14 @@ class NaukriAgent {
       });
 
       if (hasReachedNaukriDailyLimit) {
-        console.warn(`[NaukriAgent] 🛑 Naukri.com Daily Application Quota Reached! Pausing apply operations for today.`);
+        console.warn(`[NaukriAgent] 🛑 Daily Application Quota Reached! Pausing apply operations for today.`);
         this.dailyLimitReached = true;
-        await jobPage.close();
+        try { await page.close(); } catch (_) { }
         return {
           status: 'limit_reached',
           dailyLimitReached: true,
           actualStatus: APPLICATION_STATUS.SKIPPED,
-          notes: 'Naukri.com daily application limit reached for today. Safely resting until next window.',
+          notes: 'Daily application limit reached for today. Safely resting until next window.',
         };
       }
 
