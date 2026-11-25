@@ -37,7 +37,16 @@ const Job = require('../../models/Job');
 const Application = require('../../models/Application');
 const JobMatch = require('../../models/JobMatch');
 const Notification = require('../../models/Notification');
-const NaukriAgent = require('../../../scripts/naukri_agent');
+let NaukriAgent = null;
+try {
+  NaukriAgent = require('../../../scripts/naukri_agent');
+} catch (agentErr) {
+  try {
+    NaukriAgent = require('../../../../backend/scripts/naukri_agent');
+  } catch (_) {
+    console.warn('[NaukriService] NaukriAgent not found in serverless environment.');
+  }
+}
 
 class NaukriService {
   constructor() {
