@@ -1,15 +1,13 @@
 const mongoose = require('mongoose');
 const dns = require('dns');
 
-// Fix for Windows / ISP DNS resolving MongoDB Atlas SRV records (ECONNREFUSED)
-// Only apply on local windows machines; in Linux / Vercel cloud serverless containers, use standard resolv.conf
-if (process.platform === 'win32') {
-  try {
-    dns.setServers(['8.8.8.8', '1.1.1.1']);
-  } catch (e) {
-    // Fallback to system default if setting servers is not supported
-  }
+// Enforce public Google & Cloudflare DNS resolvers to ensure MongoDB Atlas SRV & Shard CNAME resolution
+try {
+  dns.setServers(['8.8.8.8', '1.1.1.1']);
+} catch (e) {
+  // Ignore if environment forbids override
 }
+
 
 let cachedConnection = null;
 
