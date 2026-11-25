@@ -1,24 +1,29 @@
-const express = require('express');
-
 let app;
 let connectDB;
+let initError = null;
 
 try {
   app = require('../backend/src/app');
   connectDB = require('../backend/src/config/db');
 } catch (e) {
+  initError = {
+    message: e.message,
+    stack: e.stack,
+    code: e.code
+  };
   console.error('[Vercel Bootstrap Error]', e);
 }
 
 let isConnected = false;
 
 module.exports = async (req, res) => {
-  // If app failed to load
-  if (!app) {
-    return res.status(500).json({ error: 'Backend failed to initialize on Vercel' });
+  if (initError) {
+    return res.status(500).json({
+      error: 'Backend failed to initialize on Vercel',
+      details: initError
+    });
   }
 
-  // Connect to DB lazily
   if (!isConnected && connectDB && process.env.MONGODB_URI) {
     try {
       await connectDB();
