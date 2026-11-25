@@ -31,9 +31,10 @@ const connectDB = async () => {
 
   cachedPromise = mongoose.connect(uri, {
     maxPoolSize: 10,
-    serverSelectionTimeoutMS: 10000,
+    serverSelectionTimeoutMS: 15000,
     socketTimeoutMS: 45000,
-    connectTimeoutMS: 10000,
+    connectTimeoutMS: 15000,
+    family: 4, // Force IPv4 to prevent IPv6 routing drops on AWS Lambda / Vercel
     bufferCommands: true,
   }).then((conn) => {
     console.log(`[JobPilot DB] MongoDB Connected: ${conn.connection.host}`);
