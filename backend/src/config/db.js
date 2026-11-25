@@ -8,18 +8,26 @@ try {
   // Fallback to system default if setting servers is not supported
 }
 
+let cachedConnection = null;
+
 const connectDB = async () => {
+  if (cachedConnection && mongoose.connection.readyState === 1) {
+    return cachedConnection;
+  }
   try {
-    const conn = await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/jobpilot_ai', {
+    const mongoUri = process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/jobpilot_ai';
+    const conn = await mongoose.connect(mongoUri, {
       maxPoolSize: 10,
       serverSelectionTimeoutMS: 10000,
       socketTimeoutMS: 45000,
       family: 4,
     });
+    cachedConnection = conn;
     console.log(`[JobPilot DB] MongoDB Connected: ${conn.connection.host}`);
     return conn;
   } catch (error) {
     console.error(`[JobPilot DB Error] ${error.message}`);
+    throw error;
   }
 };
 
