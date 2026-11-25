@@ -1,14 +1,11 @@
 const mongoose = require('mongoose');
 const dns = require('dns');
 
-// Fix for Windows / ISP DNS resolving MongoDB Atlas SRV records (ECONNREFUSED)
-// Only set custom DNS outside serverless environments to prevent overriding cloud provider resolvers
-if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
-  try {
-    dns.setServers(['8.8.8.8', '1.1.1.1']);
-  } catch (e) {
-    // Fallback to system default if setting servers is not supported
-  }
+// Fix for DNS resolving MongoDB Atlas SRV records (ECONNREFUSED)
+try {
+  dns.setServers(['8.8.8.8', '1.1.1.1']);
+} catch (e) {
+  // Fallback to system default if setting servers is not supported
 }
 
 let cachedPromise = null;
