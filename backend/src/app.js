@@ -3,6 +3,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const path = require('path');
 const { errorHandler } = require('./middleware/error');
+const connectDB = require('./config/db');
 
 const app = express();
 
@@ -13,6 +14,20 @@ app.disable('x-powered-by');
 if (process.env.NODE_ENV === 'production') {
   app.set('trust proxy', 1);
 }
+
+// Ensure database connection is ready for any incoming request
+app.use(async (req, res, next) => {
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    console.error('[Database Connection Middleware Error]:', err.message);
+    res.status(500).json({
+      success: false,
+      message: `Database connection failed: ${err.message}`
+    });
+  }
+});
 
 // Stripe Webhook Endpoint (Requires raw Buffer body for cryptographic signature verification)
 const billingCtrl = require('./controllers/billingController');
