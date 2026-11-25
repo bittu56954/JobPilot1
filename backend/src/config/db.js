@@ -29,20 +29,23 @@ const connectDB = async () => {
     uri = STANDARD_FALLBACK_URI;
   }
 
-  cachedPromise = mongoose.connect(uri, {
-    maxPoolSize: 10,
+  const isServerless = !!process.env.VERCEL;
+  const connectOptions = {
+    maxPoolSize: isServerless ? 2 : 10,
     serverSelectionTimeoutMS: 15000,
     socketTimeoutMS: 45000,
     connectTimeoutMS: 15000,
-    family: 4, // Force IPv4 to prevent IPv6 routing drops on AWS Lambda / Vercel
+    tls: true,
     bufferCommands: true,
-  }).then((conn) => {
+  };
+
+  cachedPromise = mongoose.connect(uri, connectOptions).then((conn) => {
     console.log(`[JobPilot DB] MongoDB Connected: ${conn.connection.host}`);
     return conn;
   }).catch((err) => {
     cachedPromise = null;
-    console.error(`[JobPilot DB Error] ${err.message}`);
-    throw err;
+    console.error(`[JobPilot DB Error on URI: ${uri.substring(0, 25)}...]`, err.message);
+    throw new Error(`DB Connect Failed (${err.message}) using [${uri.startsWith('mongodb+srv') ? 'SRV' : 'DirectReplicaSet'}]`);
   });
 
   return cachedPromise;
