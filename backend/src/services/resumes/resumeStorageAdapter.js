@@ -14,9 +14,15 @@
 const fs = require('fs');
 const path = require('path');
 
-const uploadBaseDir = path.resolve(__dirname, '../../../uploads');
-if (!fs.existsSync(uploadBaseDir)) {
-  fs.mkdirSync(uploadBaseDir, { recursive: true });
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const uploadBaseDir = isServerless ? '/tmp/uploads' : path.resolve(__dirname, '../../../uploads');
+
+try {
+  if (!fs.existsSync(uploadBaseDir)) {
+    fs.mkdirSync(uploadBaseDir, { recursive: true });
+  }
+} catch (e) {
+  console.warn('[ResumeStorageAdapter] Read-only directory notice, falling back:', e.message);
 }
 
 function getStorageType() {
