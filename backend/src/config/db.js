@@ -11,34 +11,37 @@ if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
   }
 }
 
-let cachedConnection = global.mongooseConnection || null;
+let cachedPromise = null;
 
 const connectDB = async () => {
-  // If connection is already open, reuse it (Serverless Connection Pooling)
+  // If connection is already open (readyState === 1), reuse it
   if (mongoose.connection.readyState === 1) {
     return mongoose.connection;
   }
 
-  if (cachedConnection) {
-    return cachedConnection;
+  // If a connection attempt is currently in-flight, await the same promise
+  if (cachedPromise) {
+    return cachedPromise;
   }
 
-  try {
-    const conn = await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/jobpilot_ai', {
-      maxPoolSize: 10,
-      serverSelectionTimeoutMS: 8000,
-      socketTimeoutMS: 30000,
-      connectTimeoutMS: 10000,
-      bufferCommands: false, // Prevents queries buffering indefinitely and timing out
-    });
-    cachedConnection = conn;
-    global.mongooseConnection = conn;
+  const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/jobpilot_ai';
+
+  cachedPromise = mongoose.connect(uri, {
+    maxPoolSize: 10,
+    serverSelectionTimeoutMS: 10000,
+    socketTimeoutMS: 45000,
+    connectTimeoutMS: 10000,
+    bufferCommands: true, // Allow Mongoose to buffer initial queries during connection
+  }).then((conn) => {
     console.log(`[JobPilot DB] MongoDB Connected: ${conn.connection.host}`);
     return conn;
-  } catch (error) {
-    console.error(`[JobPilot DB Error] ${error.message}`);
-    throw error;
-  }
+  }).catch((err) => {
+    cachedPromise = null;
+    console.error(`[JobPilot DB Error] ${err.message}`);
+    throw err;
+  });
+
+  return cachedPromise;
 };
 
 mongoose.connection.on('disconnected', () => {

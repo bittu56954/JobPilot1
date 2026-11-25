@@ -23,7 +23,7 @@ module.exports = async (req, res) => {
   }
 
   // Ensure DB connection is established before route handlers run queries
-  if (connectDB && process.env.MONGODB_URI) {
+  if (connectDB) {
     try {
       await connectDB();
     } catch (err) {
