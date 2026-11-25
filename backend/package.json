@@ -1,0 +1,47 @@
+{
+  "name": "jobpilot-server",
+  "version": "1.0.0",
+  "description": "JobPilot AI Backend Server",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch --watch-path=src src/server.js",
+    "test": "node tests/api_verification.test.js && node tests/auto_apply.test.js && node tests/universal_ats.test.js && node tests/naukri_agent.test.js && node tests/modular_validation.test.js && node tests/e2e_journey.test.js && node tests/billing_subscription.test.js && node tests/core_requirements_security.test.js",
+    "test:universal-ats": "node tests/universal_ats.test.js",
+    "test:security": "node tests/core_requirements_security.test.js",
+    "test:naukri": "node tests/naukri_agent.test.js",
+    "test:billing": "node tests/billing_subscription.test.js",
+    "test:e2e": "node tests/e2e_journey.test.js",
+    "test:modular": "node tests/modular_validation.test.js",
+    "test:auto": "node tests/auto_apply.test.js",
+    "agent:naukri": "node scripts/naukri_agent.js",
+    "diagnose:naukri-browser": "node scripts/diagnose_naukri_browser.js",
+    "test:direct-chrome": "node scripts/test_direct_chrome.js",
+    "test:puppeteer-local": "node scripts/test_puppeteer_local.js",
+    "launch:naukri": "node scripts/test_direct_naukri_launch.js"
+  },
+  "keywords": [
+    "jobpilot",
+    "ai",
+    "mern"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.9",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.1",
+    "jsonwebtoken": "^9.0.3",
+    "mammoth": "^1.13.0",
+    "mongoose": "^9.11.4",
+    "multer": "^2.5.0",
+    "pdf-parse": "^2.4.5",
+    "puppeteer": "^25.16.0",
+    "puppeteer-extra": "^3.3.6",
+    "puppeteer-extra-plugin-stealth": "^2.11.2",
+    "stripe": "^23.0.1"
+  }
+}

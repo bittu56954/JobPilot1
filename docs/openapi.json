@@ -1,0 +1,147 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "JobPilot AI REST API Engine",
+    "version": "1.0.0",
+    "description": "Comprehensive OpenAPI 3.0 specification for all 100 functional backend REST API endpoints of the JobPilot AI platform."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:5000/api",
+      "description": "Local Development Server"
+    }
+  ],
+  "paths": {
+    "/auth/register": { "post": { "summary": "API-001: Register user" } },
+    "/auth/login": { "post": { "summary": "API-002: Login user" } },
+    "/auth/logout": { "post": { "summary": "API-003: Logout user" } },
+    "/auth/me": { "get": { "summary": "API-004: Get current user profile" } },
+    "/auth/refresh": { "post": { "summary": "API-005: Refresh/verify active authentication session" } },
+    "/auth/password": { "put": { "summary": "API-006: Update password" } },
+    "/auth/sessions": { "get": { "summary": "API-007: List active user sessions" } },
+    "/auth/sessions/{id}": { "delete": { "summary": "API-008: Revoke specific session by ID" } },
+    "/auth/sessions/revoke-others": { "post": { "summary": "API-009: Revoke all other active sessions" } },
+    "/auth/forgot-password": { "post": { "summary": "API-010: Request password reset token" } },
+
+    "/preferences/profile": {
+      "get": { "summary": "API-011: Get user profile details" },
+      "put": { "summary": "API-012: Update user profile details" }
+    },
+    "/preferences/job-preferences": {
+      "get": { "summary": "API-013: Get job preferences" },
+      "put": { "summary": "API-014: Update job preferences" }
+    },
+    "/preferences/job-preferences/reset": { "post": { "summary": "API-015: Reset preferences to system defaults" } },
+    "/preferences/target-skills": {
+      "get": { "summary": "API-016: Get target skills list" },
+      "post": { "summary": "API-017: Add target skill" }
+    },
+    "/preferences/target-skills/{skill}": { "delete": { "summary": "API-018: Remove target skill" } },
+    "/preferences/excluded-companies": { "get": { "summary": "API-019: Get excluded companies list" } },
+    "/preferences/excluded-companies/toggle": { "post": { "summary": "API-020: Toggle excluded company" } },
+
+    "/resumes/upload": { "post": { "summary": "API-021: Upload and parse new resume" } },
+    "/resumes": { "get": { "summary": "API-022: List user resumes" } },
+    "/resumes/{id}": {
+      "get": { "summary": "API-023: Get resume by ID" },
+      "delete": { "summary": "API-026: Delete resume" }
+    },
+    "/resumes/{id}/parsed-data": { "patch": { "summary": "API-024: Update resume parsed data" } },
+    "/resumes/{id}/set-default": { "post": { "summary": "API-025: Set default resume" } },
+    "/resumes/{id}/reparse": { "post": { "summary": "API-027: Re-parse existing resume" } },
+    "/resumes/{id}/profile": {
+      "get": { "summary": "API-028: Get structured profile (ResumeProfile)" },
+      "put": { "summary": "API-029: Update structured profile" }
+    },
+    "/resumes/{id}/download": { "get": { "summary": "API-030: Download raw resume file" } },
+
+    "/jobs": { "get": { "summary": "API-031: Discover & filter active jobs" } },
+    "/jobs/{id}": { "get": { "summary": "API-032: Get single job details by ID" } },
+    "/jobs/{id}/save": {
+      "post": { "summary": "API-033: Toggle save/bookmark job" },
+      "delete": { "summary": "API-035: Remove job from saved bookmarks" }
+    },
+    "/jobs/user/saved": { "get": { "summary": "API-034: Get all user saved/bookmarked jobs" } },
+    "/jobs/sources/list": { "get": { "summary": "API-036: List all supported job sources" } },
+    "/jobs/sources/sync": { "post": { "summary": "API-037: Trigger manual job discovery sync" } },
+    "/jobs/feed/featured": { "get": { "summary": "API-038: Get featured/trending high-demand tech jobs" } },
+    "/jobs/search/by-skills": { "post": { "summary": "API-039: Search jobs by skills array query" } },
+    "/jobs/{id}/requirements": { "get": { "summary": "API-040: Get job application requirements preview" } },
+
+    "/matches": { "get": { "summary": "API-041: Get all job matches" } },
+    "/matches/recalculate": { "post": { "summary": "API-042: Recalculate all matches for user" } },
+    "/matches/eligible-high-score": { "get": { "summary": "API-043: Get high-match eligible jobs (Score >= 75%)" } },
+    "/matches/job/{jobId}": { "get": { "summary": "API-044: Get detailed match breakdown for specific job" } },
+    "/matches/job/{jobId}/recalculate": { "post": { "summary": "API-045: Recalculate match for single job" } },
+    "/matches/insights/skills-gap": { "get": { "summary": "API-046: Get skills gap analysis report across matches" } },
+    "/matches/compare-version": { "post": { "summary": "API-047: Compare match against specific resume version" } },
+    "/matches/job/{jobId}/eligibility": { "get": { "summary": "API-048: Check hard eligibility criteria for job" } },
+    "/matches/config/weights": { "get": { "summary": "API-049: Get match scoring model configuration & weight distribution" } },
+    "/matches/simulate": { "post": { "summary": "API-050: Simulate match with custom prospective skills" } },
+
+    "/applications": { "get": { "summary": "API-051: List all user applications" } },
+    "/applications/submit": { "post": { "summary": "API-052: Submit or queue new job application" } },
+    "/applications/{id}": {
+      "get": { "summary": "API-053: Get single application details by ID" },
+      "delete": { "summary": "API-055: Delete application record from tracking" }
+    },
+    "/applications/{id}/status": { "patch": { "summary": "API-054: Update application stage/status" } },
+    "/applications/export/csv": { "get": { "summary": "API-056: Export user applications as CSV" } },
+    "/applications/{id}/notes": { "post": { "summary": "API-057: Add notes or interview scheduling details" } },
+    "/applications/{id}/history": { "get": { "summary": "API-058: Get lifecycle status audit history for application" } },
+    "/applications/{id}/retry": { "post": { "summary": "API-059: Retry failed application submission" } },
+    "/applications/{id}/withdraw": { "post": { "summary": "API-060: Withdraw application" } },
+
+    "/automation/settings": {
+      "get": { "summary": "API-061: Get automation settings and recent run history" },
+      "put": { "summary": "API-062: Update automation rules and safety limits" }
+    },
+    "/automation/toggle": { "post": { "summary": "API-063: Toggle master automation ON/OFF" } },
+    "/automation/run-cycle": { "post": { "summary": "API-064: Execute manual/scheduled automation cycle" } },
+    "/automation/queue": { "get": { "summary": "API-065: Get pending auto-apply approval queue" } },
+    "/automation/queue/{id}/approve": { "post": { "summary": "API-066: Approve queued application for submission" } },
+    "/automation/queue/{id}/reject": { "post": { "summary": "API-067: Reject/dismiss queued application" } },
+    "/automation/queue/bulk-approve": { "post": { "summary": "API-068: Bulk approve all pending applications in queue" } },
+    "/automation/runs": { "get": { "summary": "API-069: Get list of past automation execution runs" } },
+    "/automation/emergency-stop": { "post": { "summary": "API-070: Emergency pause/halt all active automation tasks" } },
+
+    "/dashboard/summary": { "get": { "summary": "API-071: Get real-time dashboard summary metrics & KPI cards" } },
+    "/dashboard/activity": { "get": { "summary": "API-072: Get 7-day activity timeline chart data" } },
+    "/dashboard/high-matches": { "get": { "summary": "API-073: Get high-match opportunity recommendations" } },
+    "/dashboard/pipeline-metrics": { "get": { "summary": "API-074: Get application lifecycle conversion rates" } },
+    "/dashboard/daily-velocity": { "get": { "summary": "API-075: Get daily submission velocity & quotas" } },
+    "/dashboard/activity-stream": { "get": { "summary": "API-076: Get recent activity stream feed" } },
+    "/dashboard/score-trends": { "get": { "summary": "API-077: Get average match score progression" } },
+    "/dashboard/top-demanded-skills": { "get": { "summary": "API-078: Get skills demand frequency summary" } },
+    "/dashboard/source-breakdown": { "get": { "summary": "API-079: Get job source discovery breakdown" } },
+    "/dashboard/executive-report": { "get": { "summary": "API-080: Get printable/shareable dashboard executive report" } },
+
+    "/notifications": {
+      "get": { "summary": "API-081: List notifications" },
+      "delete": { "summary": "API-085: Clear all notifications" }
+    },
+    "/notifications/{id}/read": { "patch": { "summary": "API-082: Mark single notification as read" } },
+    "/notifications/read-all": { "post": { "summary": "API-083: Mark all notifications as read" } },
+    "/notifications/{id}": { "delete": { "summary": "API-084: Delete single notification" } },
+    "/notifications/preferences": {
+      "get": { "summary": "API-086: Get notification preferences" },
+      "put": { "summary": "API-087: Update notification preferences" }
+    },
+    "/notifications/test": { "post": { "summary": "API-088: Send test notification alert" } },
+    "/notifications/unread-count": { "get": { "summary": "API-089: Get unread notifications count" } },
+    "/notifications/filter/by-type": { "get": { "summary": "API-090: Filter notifications by type" } },
+
+    "/integrations": { "get": { "summary": "API-091: List user ATS & job board integrations" } },
+    "/integrations/connect": { "post": { "summary": "API-092: Connect and verify provider credentials" } },
+    "/integrations/{providerKey}": { "delete": { "summary": "API-093: Disconnect provider integration" } },
+    "/integrations/{providerKey}/sync": { "post": { "summary": "API-094: Trigger on-demand sync for specific provider" } },
+    "/integrations/{providerKey}/health": { "get": { "summary": "API-095: Get integration connection health status" } },
+    "/integrations/audit/logs": {
+      "get": { "summary": "API-096: Get user audit logs" },
+      "delete": { "summary": "API-099: Clear user application audit logs" }
+    },
+    "/integrations/export/account-data": { "get": { "summary": "API-097: Export all user account data (GDPR / Portability)" } },
+    "/integrations/system/health": { "get": { "summary": "API-098: Get system service health check" } },
+    "/integrations/account/deactivate": { "post": { "summary": "API-100: Deactivate user account / wipe personal data" } }
+  }
+}
