@@ -13,23 +13,41 @@ if (process.platform === 'win32') {
 
 let cachedConnection = null;
 
+const STANDARD_REPLICA_SET_URI = 'mongodb://krbittu803111_db_user:hPiq84q2RFZd64T4@ac-uk82t9p-shard-00-00.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-01.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-02.blz2v4l.mongodb.net:27017/jobpilot_ai?ssl=true&authSource=admin&replicaSet=atlas-a4vztw-shard-0';
+
 const connectDB = async () => {
   if (cachedConnection && mongoose.connection.readyState === 1) {
     return cachedConnection;
   }
+
+  // If env specifies custom URI, use it; otherwise fallback to resilient standard seedlist
+  const primaryUri = process.env.MONGODB_URI || process.env.MONGO_URI || STANDARD_REPLICA_SET_URI;
+
   try {
-    const mongoUri = process.env.MONGODB_URI || process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/jobpilot_ai';
-    const conn = await mongoose.connect(mongoUri, {
+    const conn = await mongoose.connect(primaryUri, {
       maxPoolSize: 10,
-      serverSelectionTimeoutMS: 15000,
+      serverSelectionTimeoutMS: 8000,
       socketTimeoutMS: 45000,
     });
     cachedConnection = conn;
     console.log(`[JobPilot DB] MongoDB Connected: ${conn.connection.host}`);
     return conn;
   } catch (error) {
-    console.error(`[JobPilot DB Error] ${error.message}`);
-    throw error;
+    console.warn(`[JobPilot DB Primary Connection Notice]: ${error.message}. Attempting resilient standard direct seedlist connection...`);
+    // Auto-fallback: Connect via explicit seedlist to bypass AWS/Vercel DNS SRV resolver timeout
+    try {
+      const fallbackConn = await mongoose.connect(STANDARD_REPLICA_SET_URI, {
+        maxPoolSize: 10,
+        serverSelectionTimeoutMS: 10000,
+        socketTimeoutMS: 45000,
+      });
+      cachedConnection = fallbackConn;
+      console.log(`[JobPilot DB] Resilient Direct Seedlist Connected: ${fallbackConn.connection.host}`);
+      return fallbackConn;
+    } catch (fallbackError) {
+      console.error(`[JobPilot DB Error] ${fallbackError.message}`);
+      throw fallbackError;
+    }
   }
 };
 
