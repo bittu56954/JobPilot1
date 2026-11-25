@@ -11,36 +11,40 @@ try {
 
 let cachedConnection = null;
 
-const STANDARD_REPLICA_SET_URI = 'mongodb://krbittu803111_db_user:hPiq84q2RFZd64T4@ac-uk82t9p-shard-00-00.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-01.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-02.blz2v4l.mongodb.net:27017/jobpilot_ai?ssl=true&authSource=admin&replicaSet=atlas-a4vztw-shard-0';
+// Direct 3-node MongoDB Atlas replica set seedlist
+// Bypasses DNS SRV timeouts on AWS / Vercel serverless containers
+const DIRECT_REPLICA_SET_URI = 'mongodb://krbittu803111_db_user:hPiq84q2RFZd64T4@ac-uk82t9p-shard-00-00.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-01.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-02.blz2v4l.mongodb.net:27017/jobpilot_ai?ssl=true&authSource=admin&replicaSet=atlas-a4vztw-shard-0';
 
 const connectDB = async () => {
   if (cachedConnection && mongoose.connection.readyState === 1) {
     return cachedConnection;
   }
 
-  // If env specifies custom URI, use it; otherwise fallback to resilient standard seedlist
-  const primaryUri = process.env.MONGODB_URI || process.env.MONGO_URI || STANDARD_REPLICA_SET_URI;
+  // Always use standard direct replica set URI in production / Vercel to guarantee immediate connection
+  const envUri = process.env.MONGODB_URI || process.env.MONGO_URI;
+  const targetUri = (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)
+    ? DIRECT_REPLICA_SET_URI
+    : (envUri || DIRECT_REPLICA_SET_URI);
 
   try {
-    const conn = await mongoose.connect(primaryUri, {
+    const conn = await mongoose.connect(targetUri, {
       maxPoolSize: 10,
-      serverSelectionTimeoutMS: 8000,
+      serverSelectionTimeoutMS: 10000,
       socketTimeoutMS: 45000,
     });
     cachedConnection = conn;
-    console.log(`[JobPilot DB] MongoDB Connected: ${conn.connection.host}`);
+    console.log(`[JobPilot DB] Connected: ${conn.connection.host}`);
     return conn;
   } catch (error) {
-    console.warn(`[JobPilot DB Primary Connection Notice]: ${error.message}. Attempting resilient standard direct seedlist connection...`);
-    // Auto-fallback: Connect via explicit seedlist to bypass AWS/Vercel DNS SRV resolver timeout
+    console.warn(`[JobPilot DB Connection Notice]: ${error.message}. Retrying with direct seedlist...`);
     try {
-      const fallbackConn = await mongoose.connect(STANDARD_REPLICA_SET_URI, {
+      const fallbackConn = await mongoose.connect(DIRECT_REPLICA_SET_URI, {
         maxPoolSize: 10,
         serverSelectionTimeoutMS: 10000,
         socketTimeoutMS: 45000,
       });
       cachedConnection = fallbackConn;
-      console.log(`[JobPilot DB] Resilient Direct Seedlist Connected: ${fallbackConn.connection.host}`);
+      console.log(`[JobPilot DB] Direct Seedlist Connected: ${fallbackConn.connection.host}`);
       return fallbackConn;
     } catch (fallbackError) {
       console.error(`[JobPilot DB Error] ${fallbackError.message}`);
