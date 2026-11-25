@@ -14,8 +14,6 @@ try {
   console.error('[Vercel Bootstrap Error]', e);
 }
 
-let isConnected = false;
-
 module.exports = async (req, res) => {
   if (initError) {
     return res.status(500).json({
@@ -24,12 +22,16 @@ module.exports = async (req, res) => {
     });
   }
 
-  if (!isConnected && connectDB && process.env.MONGODB_URI) {
+  // Ensure DB connection is established before route handlers run queries
+  if (connectDB && process.env.MONGODB_URI) {
     try {
       await connectDB();
-      isConnected = true;
     } catch (err) {
       console.error('[Vercel DB Connection Error]', err.message);
+      return res.status(500).json({
+        success: false,
+        message: `Database connection failed: ${err.message}`
+      });
     }
   }
 
