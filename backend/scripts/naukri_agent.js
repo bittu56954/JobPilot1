@@ -1828,6 +1828,8 @@ class NaukriAgent {
       await page.evaluate(() => {
         const buttons = Array.from(document.querySelectorAll('a, button, input[type="button"]'));
         const applyBtn = buttons.find((b) => {
+          // Never click file inputs or labels linked to file inputs
+          if (b.type === 'file' || b.getAttribute('type') === 'file') return false;
           const txt = (b.innerText || b.value || '').trim().toLowerCase();
           return (txt === 'apply' || txt === 'apply now' || txt === 'apply for this job' || txt.includes('apply for this position')) && !b.disabled;
         });
