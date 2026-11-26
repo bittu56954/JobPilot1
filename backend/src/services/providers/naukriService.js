@@ -571,19 +571,6 @@ class NaukriService {
         message: 'Invalid Credential, please try again',
       };
     }
-            authorizationStatus: 'connection_failed',
-            isApiAuthorized: false,
-            statusNotice: `Connection error: ${loginErr.message}`,
-            lastUpdated: new Date(),
-          }
-        }
-      );
-
-      return {
-        success: false,
-        message: loginErr.message || 'Failed to authenticate on Naukri.com.',
-      };
-    }
   }
 
   /**
