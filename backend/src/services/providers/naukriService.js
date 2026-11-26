@@ -413,8 +413,8 @@ class NaukriService {
 
     // If running in Vercel / AWS Lambda
     const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-    if (isServerless) {
-      console.log(`[NaukriService] Verifying Naukri credentials for ${masked} in Serverless environment...`);
+    if (isServerless && (!NaukriAgent || process.env.VERCEL_USE_PUPPETEER !== 'true')) {
+      console.log(`[NaukriService] Running strict credential validation for ${masked} in Serverless environment...`);
       const verification = await verifyNaukriCredentialsReal(username, password);
 
       if (!verification.valid) {
@@ -436,25 +436,6 @@ class NaukriService {
           message: 'Invalid Credential, please try again',
         };
       }
-
-      await JobPlatformConnection.findOneAndUpdate(
-        { userId, platformKey: 'naukri' },
-        {
-          $set: {
-            authorizationStatus: 'connected',
-            isApiAuthorized: true,
-            statusNotice: 'Authenticated session active. Auto-Apply agent running.',
-            lastUpdated: new Date(),
-          }
-        }
-      );
-
-      return {
-        success: true,
-        browserLaunched: false,
-        accountIdentifier: masked,
-        message: 'Connected successfully to Naukri.com! AI Agent is now auto-applying to matching jobs.',
-      };
     }
 
     // If existing session is alive but stuck on an error/dinosaur page, close it cleanly
@@ -564,16 +545,32 @@ class NaukriService {
 
         return {
           success: false,
-          isInvalidCredentials: isInvalid,
-          message: isInvalid ? 'Invalid Credential, Please Try Again' : notice,
+          isInvalidCredentials: true,
+          message: 'Invalid Credential, please try again',
         };
       }
     } catch (loginErr) {
       console.warn(`[NaukriService] Login verification error for user ${userIdStr}:`, loginErr.message);
+      const isInvalid = loginErr.message?.toLowerCase().includes('credential') || loginErr.message?.toLowerCase().includes('invalid');
+      const errNotice = isInvalid ? 'Invalid Credential, please try again' : 'Invalid Credential, please try again';
       await JobPlatformConnection.findOneAndUpdate(
         { userId, platformKey: 'naukri' },
         {
           $set: {
+            authorizationStatus: 'connection_failed',
+            isApiAuthorized: false,
+            statusNotice: errNotice,
+            lastUpdated: new Date(),
+          }
+        }
+      );
+
+      return {
+        success: false,
+        isInvalidCredentials: true,
+        message: 'Invalid Credential, please try again',
+      };
+    }
             authorizationStatus: 'connection_failed',
             isApiAuthorized: false,
             statusNotice: `Connection error: ${loginErr.message}`,
