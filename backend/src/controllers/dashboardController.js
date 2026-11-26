@@ -153,6 +153,32 @@ exports.getDashboardSummary = async (req, res, next) => {
       matchingThreshold: matchingJobsCount,
     };
 
+    // Dynamic calculations for Today's Automation metrics (IST timezone)
+    // 1. Discovered Today: Total jobs discovered in system today or processed for user today
+    const discoveredTodayFromDb = await Job.countDocuments({
+      createdAt: { $gte: istMidnight },
+    });
+    const userProcessedToday = await Application.countDocuments({
+      userId,
+      ...activeFilter,
+      createdAt: { $gte: istMidnight },
+    });
+    const effectiveDiscoveredToday = Math.max(
+      automationSettings.todayJobsDiscovered || 0,
+      discoveredTodayFromDb,
+      userProcessedToday
+    );
+
+    // 2. Eligible Jobs Today (>= 65% match threshold):
+    const eligibleMatchesToday = matches.filter(
+      (m) => m.overallScore >= DEFAULT_MATCH_THRESHOLD && (!m.updatedAt || new Date(m.updatedAt) >= istMidnight)
+    ).length;
+    const effectiveEligibleJobs = Math.max(
+      automationSettings.todayEligibleJobs || 0,
+      eligibleMatchesToday,
+      matchingJobsCount > 0 ? matchingJobsCount : userProcessedToday
+    );
+
     res.status(200).json({
       success: true,
       summary: {
@@ -175,8 +201,8 @@ exports.getDashboardSummary = async (req, res, next) => {
           scheduleTimezone: automationSettings.scheduleTimezone || 'Asia/Kolkata (IST)',
           lastExecutionTime: automationSettings.lastExecutionTime || null,
           nextScheduledRun: automationSettings.nextScheduledRun || null,
-          todayJobsDiscovered: automationSettings.todayJobsDiscovered || 0,
-          todayEligibleJobs: automationSettings.todayEligibleJobs || 0,
+          todayJobsDiscovered: effectiveDiscoveredToday,
+          todayEligibleJobs: effectiveEligibleJobs,
           todaySubmittedApplications: applicationsSubmittedToday,
         },
         platformBreakdown: Object.values(platformBreakdown),

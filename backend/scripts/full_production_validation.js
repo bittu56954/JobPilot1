@@ -3,7 +3,8 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const dns = require('dns');
 try { dns.setServers(['8.8.8.8', '1.1.1.1']); } catch (_) {}
-require('dotenv').config({ path: 'backend/.env' });
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 
 const API_BASE = 'http://localhost:5000/api';
 

@@ -83,6 +83,11 @@ const Dashboard = () => {
 
   useEffect(() => {
     fetchDashboardData();
+    // Auto-refresh dashboard metrics every 5 seconds while background agent applies
+    const pollInterval = setInterval(() => {
+      fetchDashboardData();
+    }, 5000);
+    return () => clearInterval(pollInterval);
   }, []);
 
   // Handle Resume Upload using existing backend endpoint /resumes/upload

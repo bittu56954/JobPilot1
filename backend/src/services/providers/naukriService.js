@@ -127,6 +127,66 @@ class NaukriService {
   }
 
   /**
+   * Dynamic Target Role & Technology Derivation for Multi-User Support:
+   * Examines user's resume (targetJobTitles, headline, skills) and candidate profile
+   * to determine exact keyword search array (e.g. Project Manager, Full Stack Developer, Python Developer, etc.)
+   */
+  deriveCandidateTargetRoles(resumeDoc, candidateProfile = null) {
+    const roles = [];
+
+    // 1. Direct explicit target job titles
+    if (Array.isArray(resumeDoc?.parsedData?.targetJobTitles) && resumeDoc.parsedData.targetJobTitles.length > 0) {
+      resumeDoc.parsedData.targetJobTitles.forEach((t) => {
+        if (t && typeof t === 'string' && t.trim() && !roles.includes(t.trim())) {
+          roles.push(t.trim());
+        }
+      });
+    }
+
+    // 2. Candidate Profile preferred roles if configured
+    if (Array.isArray(candidateProfile?.preferredRoles) && candidateProfile.preferredRoles.length > 0) {
+      candidateProfile.preferredRoles.forEach((r) => {
+        if (r && typeof r === 'string' && r.trim() && !roles.includes(r.trim())) {
+          roles.push(r.trim());
+        }
+      });
+    }
+
+    // 3. Resume Headline
+    if (resumeDoc?.parsedData?.headline && typeof resumeDoc.parsedData.headline === 'string') {
+      const headline = resumeDoc.parsedData.headline.trim();
+      if (headline && !roles.includes(headline)) {
+        roles.push(headline);
+      }
+    }
+
+    // 4. Derive smartly from candidate skills
+    const skills = (resumeDoc?.parsedData?.skills || []).map((s) => String(s).toLowerCase().trim());
+    if (roles.length === 0 && skills.length > 0) {
+      if (skills.some((s) => ['project manager', 'scrum', 'agile', 'jira', 'pmp'].some((k) => s.includes(k)))) {
+        roles.push('Project Manager', 'Scrum Master', 'Technical Project Manager');
+      } else if (skills.some((s) => ['tester', 'qa', 'selenium', 'automation testing', 'manual testing', 'cypress'].some((k) => s.includes(k)))) {
+        roles.push('Software Tester', 'QA Automation Engineer', 'Software Test Engineer');
+      } else if (skills.some((s) => s.includes('python') || s.includes('django') || s.includes('fastapi'))) {
+        roles.push('Python Developer', 'Django Developer', 'Backend Python Developer');
+      } else if (skills.some((s) => s.includes('react') || s.includes('node') || s.includes('express') || s.includes('mongodb'))) {
+        roles.push('MERN Stack Developer', 'Full Stack Developer', 'React Developer', 'Frontend Developer');
+      } else if (skills.some((s) => s.includes('java') && !s.includes('javascript'))) {
+        roles.push('Java Developer', 'Spring Boot Developer', 'Backend Java Developer');
+      } else {
+        roles.push('Software Developer', 'Full Stack Developer', 'Frontend Developer');
+      }
+    }
+
+    // Fallback default
+    if (roles.length === 0) {
+      roles.push('Software Developer', 'Frontend Developer', 'Full Stack Developer');
+    }
+
+    return roles;
+  }
+
+  /**
    * Helper: Check if active agent has a live, connected browser instance
    */
   isSessionAlive(agent) {
@@ -294,7 +354,7 @@ class NaukriService {
         userId: userIdStr,
         email: username,
         password: password,
-        headless: false, // Normal browser execution
+        headless: process.env.HEADLESS !== 'false', // Background execution without opening popups/tabs
         userDataDir,
       });
     } else {
@@ -445,9 +505,9 @@ class NaukriService {
     let agent = this.activeAgentSessions.get(userIdStr);
     let reusedSession = false;
 
-    // Derive dynamic target keyword from candidate resume if available
-    const resumeTargetKeyword = resumeDoc?.parsedData?.targetJobTitles?.[0] || resumeDoc?.parsedData?.headline || '';
-    const dynamicKeyword = options.keywords || (candidateTargetRoles && candidateTargetRoles[0]) || resumeTargetKeyword || settings?.naukriSearchKeywords || 'MERN Stack Developer';
+    // Derive dynamic target keyword from candidate resume & profile
+    const derivedRoles = this.deriveCandidateTargetRoles(resumeDoc, candidateProfile);
+    const dynamicKeyword = options.keywords || (derivedRoles && derivedRoles[0]) || settings?.naukriSearchKeywords || 'Software Developer';
     const dynamicExperience = options.experienceYears || settings?.naukriExperienceYears || String(resumeDoc?.parsedData?.experienceYears || '0');
 
     if (agent && this.isSessionAlive(agent)) {
@@ -461,7 +521,7 @@ class NaukriService {
         userId: userIdStr,
         email: creds.username,
         password: creds.password,
-        headless: options.headless !== undefined ? Boolean(options.headless) : false,
+        headless: options.headless !== undefined ? Boolean(options.headless) : (process.env.HEADLESS !== 'false'),
         userDataDir,
         candidateProfile,
         resume: resumeDoc,
@@ -515,6 +575,7 @@ class NaukriService {
       skipped: 0,
       requiresAction: 0,
       failed: 0,
+      dailyLimitReached: false,
       applications: [],
     };
 
@@ -623,6 +684,7 @@ class NaukriService {
         // If job hit daily application limit on Naukri.com, halt apply attempts for the day
         if (applyRes?.dailyLimitReached || applyRes?.status === 'limit_reached') {
           console.warn(`[NaukriService] 🛑 Daily limit reached on Naukri.com. Pausing apply operations for candidate while keeping scheduler active.`);
+          cycleStats.dailyLimitReached = true;
           cycleStats.skipped++;
           break;
         }
@@ -768,9 +830,7 @@ class NaukriService {
 
     const Resume = require('../../models/Resume');
     const userResume = await Resume.findOne({ userId, isDefault: true }).lean() || await Resume.findOne({ userId }).lean();
-    const candidateTargetRoles = (userResume?.parsedData?.targetJobTitles && userResume.parsedData.targetJobTitles.length > 0)
-      ? userResume.parsedData.targetJobTitles
-      : ['React Developer', 'Frontend Developer', 'MERN Stack Developer', 'Software Developer', 'Backend Developer', 'Full Stack Developer'];
+    const candidateTargetRoles = this.deriveCandidateTargetRoles(userResume, null);
 
     // Locations pool: Work from Office hubs, Hybrid cities, and all India positions
     const locationPool = ['', 'Bengaluru', 'Pune', 'Noida', 'Gurgaon', 'Hyderabad', 'Mumbai'];
@@ -793,10 +853,11 @@ class NaukriService {
         currentSetting = await AutomationSettings.findOne({ userId });
       } catch (_) { }
 
+      let cycleOutput = null;
       try {
-        await this.runCycle(userId, {
+        cycleOutput = await this.runCycle(userId, {
           applyDirectly: true,
-          headless: false,
+          headless: options.headless !== undefined ? Boolean(options.headless) : (process.env.HEADLESS !== 'false'),
           maxJobs: options.maxJobsPerCycle || 15,
           keywords: activeKeyword,
           location: activeLocation,
@@ -805,6 +866,29 @@ class NaukriService {
         });
       } catch (cycleErr) {
         console.warn(`[NaukriService] Cycle #${cycleCount} notice (continuing non-stop):`, cycleErr.message);
+      }
+
+      // When daily limit or batch finishes, do NOT stop agent or break 5-hour session.
+      // Continue searching, monitoring matching vacancies across rotating keywords, and applying when slots free up.
+      if (cycleOutput?.stats?.dailyLimitReached) {
+        console.log(`[NaukriService] 🛑 Naukri.com Daily Limit notice received. Pausing 5 minutes before next discovery sweep, keeping 5-hour runner active...`);
+        await AutomationSettings.findOneAndUpdate(
+          { userId },
+          {
+            $set: {
+              naukriEnabled: true,
+              automationStatus: 'Running',
+              statusMessage: 'Naukri daily quota notice reached. Runner actively resting 5 mins then re-verifying new matching openings (5-hour window active).',
+            }
+          }
+        );
+        let waitedQuota = 0;
+        const quotaRestMs = 5 * 60 * 1000;
+        while (waitedQuota < quotaRestMs && (Date.now() - startTime < durationMs)) {
+          await new Promise((r) => setTimeout(r, stepCheck));
+          waitedQuota += stepCheck;
+        }
+        continue;
       }
 
       // Check remaining time before resting between batches

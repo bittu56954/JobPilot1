@@ -164,8 +164,8 @@ class QuestionAnsweringEngine {
 
       case QUESTION_TYPES.NOTICE_PERIOD: {
         // Experience-based notice period rule:
-        // - For freshers (experienceYears === 0): select Immediately
-        // - For experienced candidates (experienceYears > 0): select 15 Days
+        // - Fresher (experienceYears === 0): Notice period = Immediately
+        // - Experienced candidate (experienceYears > 0): Notice period = 1 Month (or 30 Days)
         const candidateExp = Number(parsedData?.experienceYears !== undefined && parsedData?.experienceYears !== null
           ? parsedData.experienceYears
           : (candidateProfile?.totalExperienceYears || 0));
@@ -175,74 +175,74 @@ class QuestionAnsweringEngine {
           answer = isFresher ? 'Yes' : 'No';
           explanation = isFresher
             ? 'Fresher candidate is available to join immediately.'
-            : 'Experienced candidate has 15-day notice period.';
+            : 'Experienced candidate has 1-month notice period.';
         } else if (isFresher) {
           answer = 'Immediately';
-          explanation = 'Candidate is a fresher: Notice period set to Immediately.';
+          explanation = 'Fresher candidate: Notice period set to Immediately.';
         } else {
-          // Experienced candidate: 15 days notice period as required
-          answer = '15 Days';
-          explanation = 'Experienced candidate: Standard 15-day notice period applied.';
+          // Experienced candidate: 1 Month notice period as required
+          answer = '1 Month';
+          explanation = 'Experienced candidate: Standard 1-month notice period applied.';
         }
         break;
       }
 
       case QUESTION_TYPES.CURRENT_SALARY: {
+        // Current Salary rule:
+        // - Fresher (0 years exp): Current salary = 0 LPA
+        // - Experienced: Current salary between 6 to 12 LPA (based on exp level)
         const candidateExp = Number(parsedData?.experienceYears !== undefined && parsedData?.experienceYears !== null
           ? parsedData.experienceYears
           : (candidateProfile?.totalExperienceYears || 0));
 
-        if (candidateProfile.currentSalary) {
+        if (candidateProfile.currentSalary !== undefined && candidateProfile.currentSalary !== null && candidateProfile.currentSalary !== '') {
           answer = candidateProfile.currentSalary;
           explanation = 'Derived from candidate verified profile.';
         } else if (candidateExp <= 0) {
-          // Fresher candidate: 0 LPA / Fresher
+          // Fresher candidate: 0 LPA
           answer = 0;
           explanation = 'Candidate is a fresher (0 years experience): Current CTC set to 0.';
         } else {
-          // Experienced candidate: Intelligently estimate standard market CTC based on experience level
-          // e.g., 1 yr: 3.5 - 4.5 LPA, 2 yrs: 5.5 - 6.5 LPA, 3 yrs: 7.5 - 9 LPA, 4+ yrs: 10 - 14 LPA
-          let estimatedCtcLpa = 4;
-          if (candidateExp <= 1.5) estimatedCtcLpa = 4;
-          else if (candidateExp <= 2.5) estimatedCtcLpa = 6;
-          else if (candidateExp <= 3.5) estimatedCtcLpa = 8.5;
-          else if (candidateExp <= 5) estimatedCtcLpa = 12;
-          else estimatedCtcLpa = Math.round(candidateExp * 2.5);
+          // Experienced candidate: 6 to 12 LPA depending on years of experience
+          let currentCtcLpa = 6;
+          if (candidateExp <= 2) currentCtcLpa = 6;
+          else if (candidateExp <= 4) currentCtcLpa = 8;
+          else if (candidateExp <= 6) currentCtcLpa = 10;
+          else currentCtcLpa = 12;
 
-          // If numeric input requested, provide in INR or LPA as needed
-          answer = estimatedCtcLpa;
-          explanation = `Intelligently calculated Current CTC based on ${candidateExp} years experience level: ₹${estimatedCtcLpa} LPA.`;
+          answer = currentCtcLpa;
+          explanation = `Calculated Current CTC based on ${candidateExp} years experience level: ₹${currentCtcLpa} LPA.`;
         }
         break;
       }
 
       case QUESTION_TYPES.EXPECTED_SALARY: {
+        // Expected Salary rule:
+        // - Fresher: 3 to 6 LPA (e.g. 4.5 LPA)
+        // - Experienced: 6 to 12 LPA (e.g. 8 to 12 LPA)
         const candidateExp = Number(parsedData?.experienceYears !== undefined && parsedData?.experienceYears !== null
           ? parsedData.experienceYears
           : (candidateProfile?.totalExperienceYears || 0));
 
-        if (candidateProfile.expectedSalary) {
+        if (candidateProfile.expectedSalary !== undefined && candidateProfile.expectedSalary !== null && candidateProfile.expectedSalary !== '') {
           answer = candidateProfile.expectedSalary;
           explanation = 'Derived from candidate verified profile.';
         } else if (candidateProfile.salaryMin) {
           answer = candidateProfile.salaryMin;
           explanation = 'Derived from candidate preferred minimum salary.';
         } else if (candidateExp <= 0) {
-          // Fresher expectation: Standard entry-level 3.5 - 4.5 LPA or Negotiable
-          answer = 4;
-          explanation = 'Fresher candidate: Expected CTC set to market entry standard of ₹4 LPA (Negotiable).';
+          // Fresher expectation: 3 to 6 LPA (standard ₹4.5 LPA)
+          answer = 4.5;
+          explanation = 'Fresher candidate: Expected CTC set to ₹4.5 LPA (within 3 to 6 LPA range).';
         } else {
-          // Experienced candidate expectation: Standard industry 25-35% hike over current CTC
-          let baseCtc = 4;
-          if (candidateExp <= 1.5) baseCtc = 4;
-          else if (candidateExp <= 2.5) baseCtc = 6;
-          else if (candidateExp <= 3.5) baseCtc = 8.5;
-          else if (candidateExp <= 5) baseCtc = 12;
-          else baseCtc = Math.round(candidateExp * 2.5);
+          // Experienced candidate expectation: 6 to 12 LPA
+          let expExpectedLpa = 8;
+          if (candidateExp <= 2) expExpectedLpa = 8;
+          else if (candidateExp <= 4) expExpectedLpa = 10;
+          else expExpectedLpa = 12;
 
-          const expectedCtcLpa = Math.round(baseCtc * 1.3); // 30% standard hike
-          answer = expectedCtcLpa;
-          explanation = `Intelligently calculated Expected CTC based on ${candidateExp} years experience (+30% market standard): ₹${expectedCtcLpa} LPA.`;
+          answer = expExpectedLpa;
+          explanation = `Experienced candidate: Expected CTC set to ₹${expExpectedLpa} LPA (within 6 to 12 LPA range).`;
         }
         break;
       }

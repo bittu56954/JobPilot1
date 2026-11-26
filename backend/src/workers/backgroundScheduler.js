@@ -275,11 +275,25 @@ class BackgroundScheduler {
         if (settings.naukriEnabled || settings.isEnabled) {
           try {
             console.log(`[BackgroundScheduler] Executing scheduled Naukri apply cycle for user ${userId}...`);
-            await naukriService.runCycle(userId, {
+            const naukriResult = await naukriService.runCycle(userId, {
               applyDirectly: true,
-              headless: false,
+              headless: true,
               maxJobs: settings.dailyLimit || 5,
             });
+
+            // If user's daily Naukri limit notice is seen, rest 5 minutes then continue monitoring in 10 AM - 3 PM window
+            if (naukriResult?.stats?.dailyLimitReached) {
+              console.log(`[BackgroundScheduler] 🛑 Naukri.com daily quota notice for user ${userId}. Rest resting 5 mins then checking newly posted vacancies.`);
+              await AutomationSettings.updateOne(
+                { userId },
+                {
+                  $set: {
+                    automationStatus: 'Running',
+                    statusMessage: 'Naukri.com daily quota active. Agent actively monitoring openings in 10:00 AM - 3:00 PM IST window.',
+                  }
+                }
+              );
+            }
           } catch (naukriErr) {
             console.warn(`[BackgroundScheduler] Naukri cycle notice for user ${userId}:`, naukriErr.message);
           }
