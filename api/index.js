@@ -12,6 +12,18 @@ module.exports = async (req, res) => {
     }
 
     if (req.url === '/api/test-db' || req.url === '/test-db') {
+      const https = require('https');
+      let myIp = null;
+      try {
+        myIp = await new Promise((resolve) => {
+          https.get('https://api.ipify.org?format=json', (res) => {
+            let data = '';
+            res.on('data', c => data += c);
+            res.on('end', () => resolve(JSON.parse(data).ip));
+          }).on('error', () => resolve('error-getting-ip'));
+        });
+      } catch (e) {}
+
       const tls = require('tls');
       let tlsSuccess = false;
       let tlsErr = null;
@@ -31,6 +43,7 @@ module.exports = async (req, res) => {
       }
 
       return res.status(200).json({
+        vercel_egress_ip: myIp,
         node_version: process.version,
         tls_test: { success: tlsSuccess, error: tlsErr },
         env_uri_defined: Boolean(process.env.MONGODB_URI)
