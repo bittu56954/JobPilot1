@@ -1,62 +1,61 @@
 const mongoose = require('mongoose');
 const dns = require('dns');
 
-// Enforce public Google & Cloudflare DNS resolvers to ensure MongoDB Atlas SRV & Shard CNAME resolution
-try {
-  dns.setServers(['8.8.8.8', '1.1.1.1']);
-} catch (e) {
-  // Ignore if environment forbids override
+// Only set custom DNS on local machines if necessary, NEVER on Vercel / AWS Lambda
+// Lambda security groups and internal networking block custom external UDP port 53 DNS servers!
+if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  try {
+    dns.setServers(['8.8.8.8', '1.1.1.1']);
+  } catch (e) {
+    // ignore
+  }
 }
 
+let cached = global.mongoose;
 
-let cachedConnection = null;
+if (!cached) {
+  cached = global.mongoose = { conn: null, promise: null };
+}
 
-// Direct Primary Shard Connection (100% immune to replica-set SDAM discovery issues in serverless)
-const PRIMARY_SHARD_URI = 'mongodb://krbittu803111_db_user:hPiq84q2RFZd64T4@ac-uk82t9p-shard-00-01.blz2v4l.mongodb.net:27017/jobpilot_ai?ssl=true&authSource=admin&directConnection=true';
-const REPLICA_SET_URI = 'mongodb://krbittu803111_db_user:hPiq84q2RFZd64T4@ac-uk82t9p-shard-00-00.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-01.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-02.blz2v4l.mongodb.net:27017/jobpilot_ai?ssl=true&authSource=admin&replicaSet=atlas-a4vztw-shard-0';
+const DEFAULT_URI = 'mongodb+srv://krbittu803111_db_user:hPiq84q2RFZd64T4@cluster0.blz2v4l.mongodb.net/jobpilot_ai?retryWrites=true&w=majority';
 
 const connectDB = async () => {
-  if (cachedConnection && mongoose.connection.readyState === 1) {
-    return cachedConnection;
+  if (cached.conn && mongoose.connection.readyState === 1) {
+    return cached.conn;
   }
 
-  // Determine optimal connection string
-  // In Vercel serverless, directConnection=true to the primary shard connects instantly without discovery lag
-  const isVercel = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-  const candidateUris = isVercel
-    ? [PRIMARY_SHARD_URI, REPLICA_SET_URI, process.env.MONGODB_URI, process.env.MONGO_URI].filter(Boolean)
-    : [process.env.MONGODB_URI, process.env.MONGO_URI, PRIMARY_SHARD_URI].filter(Boolean);
+  const uri = process.env.MONGODB_URI || process.env.MONGO_URI || DEFAULT_URI;
 
-  let lastError = null;
-  for (const uri of candidateUris) {
-    try {
-      const conn = await mongoose.connect(uri, {
-        maxPoolSize: 10,
-        serverSelectionTimeoutMS: 5000,
-        socketTimeoutMS: 30000,
-        family: 4,
-      });
-      cachedConnection = conn;
-      console.log(`[JobPilot DB] Connected via ${uri.includes('directConnection') ? 'Direct Primary' : 'Cluster URI'}: ${conn.connection.host}`);
-      return conn;
-    } catch (err) {
-      lastError = err;
-      console.warn(`[JobPilot DB Connection Notice]: Attempt failed for ${uri.split('@')[1]?.split('/')[0] || 'target'}: ${err.message}`);
-    }
+  if (!cached.promise) {
+    const opts = {
+      bufferCommands: false,
+      maxPoolSize: 10,
+      serverSelectionTimeoutMS: 15000,
+      socketTimeoutMS: 45000,
+      connectTimeoutMS: 15000,
+    };
+
+    console.log('[JobPilot DB] Connecting to MongoDB Atlas...');
+    cached.promise = mongoose.connect(uri, opts).then((m) => {
+      console.log(`[JobPilot DB] Successfully connected: ${m.connection.host}`);
+      return m;
+    }).catch((err) => {
+      console.error('[JobPilot DB Error]: Connection failed:', err.message);
+      cached.promise = null;
+      throw err;
+    });
   }
 
-  console.error(`[JobPilot DB Fatal]: All connection candidates exhausted: ${lastError?.message}`);
-  throw lastError;
+  try {
+    cached.conn = await cached.promise;
+    return cached.conn;
+  } catch (e) {
+    cached.promise = null;
+    throw e;
+  }
 };
 
-mongoose.connection.on('disconnected', () => {
-  console.warn('[JobPilot DB] MongoDB disconnected. Attempting reconnection...');
-});
-
-mongoose.connection.on('reconnected', () => {
-  console.log('[JobPilot DB] MongoDB reconnected successfully.');
-});
-
-module.exports = connectDB; 
+module.exports = connectDB;
+ 
 
 
