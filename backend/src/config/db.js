@@ -33,6 +33,9 @@ const connectDB = async () => {
       serverSelectionTimeoutMS: 15000,
       socketTimeoutMS: 45000,
       connectTimeoutMS: 15000,
+      autoSelectFamily: false,
+      tls: true,
+      tlsAllowInvalidCertificates: true
     };
 
     console.log('[JobPilot DB] Connecting to MongoDB Atlas...');
