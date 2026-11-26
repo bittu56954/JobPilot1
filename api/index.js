@@ -11,6 +11,22 @@ module.exports = async (req, res) => {
       });
     }
 
+    if (req.url.startsWith('/api/test-direct-mongo')) {
+      const mongoose = require('mongoose');
+      let status = 'init';
+      let errDetail = null;
+      try {
+        await mongoose.connect(process.env.MONGODB_URI || 'mongodb+srv://krbittu803111_db_user:hPiq84q2RFZd64T4@cluster0.blz2v4l.mongodb.net/jobpilot_ai?retryWrites=true&w=majority', {
+          serverSelectionTimeoutMS: 8000
+        });
+        status = 'connected';
+      } catch (e) {
+        status = 'failed';
+        errDetail = { message: e.message, reason: e.reason };
+      }
+      return res.status(200).json({ status, errDetail, has_env: Boolean(process.env.MONGODB_URI) });
+    }
+
     if (req.url === '/api/test-db' || req.url === '/test-db') {
       const https = require('https');
       let myIp = null;
