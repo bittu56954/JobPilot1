@@ -12,27 +12,27 @@ module.exports = async (req, res) => {
     }
 
     if (req.url === '/api/test-db' || req.url === '/test-db') {
-      const dns = require('dns').promises;
-      let srvRes = null;
-      let srvErr = null;
-      try {
-        srvRes = await dns.resolveSrv('_mongodb._tcp.cluster0.blz2v4l.mongodb.net');
-      } catch (e) {
-        srvErr = e.message;
-      }
+      const tls = require('tls');
+      let tlsSuccess = false;
+      let tlsErr = null;
 
-      let shardRes = null;
-      let shardErr = null;
       try {
-        shardRes = await dns.lookup('ac-uk82t9p-shard-00-00.blz2v4l.mongodb.net');
-      } catch (e) {
-        shardErr = e.message;
+        await new Promise((resolve, reject) => {
+          const s = tls.connect(27017, 'ac-uk82t9p-shard-00-01.blz2v4l.mongodb.net', { servername: 'ac-uk82t9p-shard-00-01.blz2v4l.mongodb.net', timeout: 5000 }, () => {
+            tlsSuccess = true;
+            s.end();
+            resolve();
+          });
+          s.on('error', reject);
+          s.on('timeout', () => { s.destroy(); reject(new Error('TLS connect timeout (5s)')); });
+        });
+      } catch (err) {
+        tlsErr = err.message;
       }
 
       return res.status(200).json({
         node_version: process.version,
-        srv: { result: srvRes, error: srvErr },
-        shard: { result: shardRes, error: shardErr },
+        tls_test: { success: tlsSuccess, error: tlsErr },
         env_uri_defined: Boolean(process.env.MONGODB_URI)
       });
     }
