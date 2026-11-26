@@ -17,7 +17,7 @@ if (!cached) {
   cached = global.mongoose = { conn: null, promise: null };
 }
 
-const DEFAULT_URI = 'mongodb+srv://krbittu803111_db_user:hPiq84q2RFZd64T4@cluster0.blz2v4l.mongodb.net/jobpilot_ai?retryWrites=true&w=majority';
+const DEFAULT_URI = 'mongodb://krbittu803111_db_user:hPiq84q2RFZd64T4@ac-uk82t9p-shard-00-00.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-01.blz2v4l.mongodb.net:27017,ac-uk82t9p-shard-00-02.blz2v4l.mongodb.net:27017/jobpilot_ai?ssl=true&replicaSet=atlas-a4vztw-shard-0&authSource=admin&retryWrites=true&w=majority';
 
 const connectDB = async () => {
   if (cached.conn && mongoose.connection.readyState === 1) {
