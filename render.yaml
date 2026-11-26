@@ -1,18 +1,10 @@
-# Render Blueprint Specification for JobPilot AI
-# Enforces Single-Replica Worker & Deterministic In-Process Scheduling Window
-
 services:
-  # Primary Web API & Background Automation Service
   - type: web
-    name: jobpilot-ai-backend
-    env: node
-    plan: standard
-    region: oregon
-    # Strictly enforce 1 container replica to guarantee single scheduler instance
-    numInstances: 1
-    buildCommand: npm install && npm --prefix backend install --omit=dev
-    startCommand: node backend/src/server.js
-    healthCheckPath: /api/health
+    name: jobpilot-backend-worker
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
     envVars:
       - key: NODE_ENV
         value: production
@@ -20,12 +12,9 @@ services:
         value: 5000
       - key: HEADLESS
         value: "true"
-      - key: BILLING_ENABLED
-        value: "false"
       - key: MONGODB_URI
         sync: false
       - key: JWT_SECRET
         sync: false
       - key: CLIENT_URL
-        sync: false
-
+        value: https://jobpilot-ai-pearl.vercel.app
