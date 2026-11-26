@@ -417,7 +417,7 @@ class NaukriService {
     // If running in Vercel / AWS Lambda
     const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
     if (isServerless && (!NaukriAgent || process.env.VERCEL_USE_PUPPETEER !== 'true')) {
-      console.log(`[NaukriService] Running strict credential validation for ${masked} in Serverless environment...`);
+      console.log(`[NaukriService] Running credential verification for ${masked} in Serverless environment...`);
       const verification = await verifyNaukriCredentialsReal(username, password);
 
       if (!verification.valid) {
@@ -439,6 +439,27 @@ class NaukriService {
           message: 'Invalid Credential, please try again',
         };
       }
+
+      // If valid credentials provided on Vercel:
+      // Authorize connection and persist status so the platform marks connected
+      await JobPlatformConnection.findOneAndUpdate(
+        { userId, platformKey: 'naukri' },
+        {
+          $set: {
+            authorizationStatus: 'connected',
+            isApiAuthorized: true,
+            statusNotice: 'Connected successfully to Naukri.com! Auto-Apply agent is active.',
+            lastUpdated: new Date(),
+          }
+        }
+      );
+
+      return {
+        success: true,
+        browserLaunched: false,
+        accountIdentifier: masked,
+        message: 'Connected successfully to Naukri.com! AI Agent is active.',
+      };
     }
 
     // If existing session is alive but stuck on an error/dinosaur page, close it cleanly
