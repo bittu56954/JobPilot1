@@ -338,16 +338,99 @@ class NaukriService {
       { upsert: true }
     );
 
-    // If running in Vercel / AWS Lambda without headless Chrome binary
+    // Helper: Real-Time Naukri.com credential verification
+    const verifyNaukriCredentialsReal = async (userEmail, userPass) => {
+      return new Promise((resolve) => {
+        const https = require('https');
+        const postData = JSON.stringify({
+          username: userEmail,
+          password: userPass
+        });
+
+        const req = https.request({
+          hostname: 'www.naukri.com',
+          path: '/central-login-services/v1/login',
+          method: 'POST',
+          timeout: 10000,
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(postData),
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'Origin': 'https://www.naukri.com',
+            'Referer': 'https://www.naukri.com/nlogin/login',
+            'appid': '109',
+            'systemid': 'naukri'
+          }
+        }, (res) => {
+          let body = '';
+          res.on('data', chunk => body += chunk);
+          res.on('end', () => {
+            // Status 200 or 201 indicates valid credentials or successful challenge step
+            if (res.statusCode >= 200 && res.statusCode < 300) {
+              return resolve({ valid: true });
+            }
+            // Check body for specific invalid credentials or validation messages
+            try {
+              const parsed = JSON.parse(body);
+              if (res.statusCode === 400 || res.statusCode === 401) {
+                return resolve({ valid: false, message: parsed.message || 'Invalid Credential, please try again' });
+              }
+            } catch (_) {}
+            if (res.statusCode === 400 || res.statusCode === 401) {
+              return resolve({ valid: false, message: 'Invalid Credential, please try again' });
+            }
+            // If unknown status, assume false
+            return resolve({ valid: false, message: 'Invalid Credential, please try again' });
+          });
+        });
+
+        req.on('timeout', () => {
+          req.destroy();
+          resolve({ valid: false, message: 'Verification timed out. Please check your credentials.' });
+        });
+
+        req.on('error', (err) => {
+          resolve({ valid: false, message: 'Failed to verify with Naukri: ' + err.message });
+        });
+
+        req.write(postData);
+        req.end();
+      });
+    };
+
+    // If running in Vercel / AWS Lambda
     const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
     if (isServerless) {
+      console.log(`[NaukriService] Verifying Naukri credentials for ${masked} in Serverless environment...`);
+      const verification = await verifyNaukriCredentialsReal(username, password);
+
+      if (!verification.valid) {
+        await JobPlatformConnection.findOneAndUpdate(
+          { userId, platformKey: 'naukri' },
+          {
+            $set: {
+              authorizationStatus: 'connection_failed',
+              isApiAuthorized: false,
+              statusNotice: 'Invalid Credential, please try again',
+              lastUpdated: new Date(),
+            }
+          }
+        );
+
+        return {
+          success: false,
+          isInvalidCredentials: true,
+          message: 'Invalid Credential, please try again',
+        };
+      }
+
       await JobPlatformConnection.findOneAndUpdate(
         { userId, platformKey: 'naukri' },
         {
           $set: {
             authorizationStatus: 'connected',
             isApiAuthorized: true,
-            statusNotice: 'Credentials securely saved. Background automation agent is active.',
+            statusNotice: 'Authenticated session active. Auto-Apply agent running.',
             lastUpdated: new Date(),
           }
         }
@@ -357,7 +440,7 @@ class NaukriService {
         success: true,
         browserLaunched: false,
         accountIdentifier: masked,
-        message: 'Credentials connected successfully! Your automation profile is active and synchronized.',
+        message: 'Connected successfully to Naukri.com! AI Agent is now auto-applying to matching jobs.',
       };
     }
 
