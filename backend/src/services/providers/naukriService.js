@@ -307,6 +307,9 @@ class NaukriService {
       };
     }
 
+    let agent = this.activeAgentSessions.get(userIdStr);
+    let sessionAlive = agent ? this.isSessionAlive(agent) : false;
+
     // 2. Validate and securely save credentials in DB with pending authorization status
     const masked = this.maskIdentifier(username);
     const encUsername = encrypt(username);
