@@ -1,6 +1,9 @@
 {
   "name": "jobpilot-ai",
   "version": "1.0.0",
+  "engines": {
+    "node": "24.x"
+  },
   "private": true,
   "description": "JobPilot AI - Autonomous AI-Powered Job Application Assistant",
   "scripts": {
