@@ -79,16 +79,24 @@ const Integrations = () => {
         password: naukriPassword,
       });
       if (res.data?.success) {
-        addToast('Naukri account credentials saved and automated agent connected!', 'success');
+        addToast(res.data?.message || 'Naukri Account Connected Successfully', 'success');
         setShowNaukriModal(false);
         setNaukriUsername('');
         setNaukriPassword('');
         fetchPlatformConnections();
       } else {
-        addToast(res.data?.message || 'Failed to save credentials', 'error');
+        const errorMsg = res.data?.isInvalidCredentials
+          ? 'Invalid credential, pls try again'
+          : (res.data?.message || 'Invalid credential, pls try again');
+        addToast(errorMsg, 'error');
       }
     } catch (err) {
-      addToast(err.response?.data?.message || err.message || 'Error saving Naukri credentials', 'error');
+      const data = err.response?.data;
+      const isInvalid = data?.isInvalidCredentials || /invalid/i.test(data?.message || '');
+      const errorMsg = isInvalid
+        ? 'Invalid credential, pls try again'
+        : (data?.message || err.message || 'Invalid credential, pls try again');
+      addToast(errorMsg, 'error');
     } finally {
       setSavingNaukri(false);
     }

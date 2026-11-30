@@ -111,16 +111,35 @@ const AutoApply = () => {
         if (naukriRes?.data?.success && naukriRes.data.status) {
           const newStatus = naukriRes.data.status;
           setNaukriAgentStatus(newStatus);
+
+          // If currently waiting for modal verification to complete:
+          if (savingNaukriCred) {
+            if (newStatus.authorizationStatus === 'connected' || newStatus.isConnected) {
+              setSavingNaukriCred(false);
+              setShowNaukriCredModal(false);
+              setNaukriCredError(null);
+              setNaukriUsername('');
+              setNaukriPassword('');
+              addToast('Naukri Account Connected Successfully', 'success');
+              fetchSettings();
+            } else if (newStatus.authorizationStatus === 'connection_failed') {
+              setSavingNaukriCred(false);
+              const errMsg = newStatus.statusNotice || 'Invalid credential, pls try again';
+              setNaukriCredError(errMsg);
+              addToast(errMsg, 'error');
+            }
+          }
+
           // If status transitioned to connected, refresh settings to activate Start Auto-Apply button
           if (newStatus.isConnected && !naukriAgentStatus?.isConnected) {
             fetchSettings();
           }
         }
       } catch (_) { }
-    }, 3000);
+    }, 2500);
 
     return () => clearInterval(interval);
-  }, [naukriAgentStatus?.isConnected]);
+  }, [savingNaukriCred, naukriAgentStatus?.isConnected]);
 
   const handleToggleMaster = async () => {
     if (!settings) return;
@@ -231,41 +250,47 @@ const AutoApply = () => {
 
     setNaukriCredError(null);
     setSavingNaukriCred(true);
-    addToast('Verifying credentials & connecting to Naukri.com...', 'info');
+    addToast('Connecting to Naukri.com... Please complete CAPTCHA/OTP in Chrome if prompted.', 'info');
 
     try {
-      // Backend validates credentials, saves encrypted copy, starts Chrome,
-      // enters credentials on Naukri login portal, and verifies login synchronously.
+      // Backend validates input, stores encrypted credentials, launches visible Chrome,
+      // and begins the authentication process asynchronously without timing out.
       const res = await api.post('/naukri/credentials', {
         username: naukriUsername.trim(),
         password: naukriPassword,
       });
 
       if (res.data?.success) {
-        addToast(res.data.message || 'Connected successfully to Naukri.com! Auto-Apply started.', 'success');
-        setNaukriCredError(null);
-        setShowNaukriCredModal(false);
-        setNaukriUsername('');
-        setNaukriPassword('');
-        fetchSettings();
+        if (res.data.status === 'connecting') {
+          // Keep modal in Connecting state while live polling monitors background progress
+          setNaukriCredError(null);
+        } else {
+          addToast(res.data.message || 'Naukri Account Connected Successfully', 'success');
+          setNaukriCredError(null);
+          setShowNaukriCredModal(false);
+          setNaukriUsername('');
+          setNaukriPassword('');
+          setSavingNaukriCred(false);
+          fetchSettings();
+        }
       } else {
         const errorData = res.data;
         const errorMsg = errorData?.isInvalidCredentials
-          ? 'Invalid Credential, Please Try Again'
-          : (errorData?.message || 'Invalid Credential, Please Try Again');
+          ? 'Invalid credential, pls try again'
+          : (errorData?.message || 'Invalid credential, pls try again');
         setNaukriCredError(errorMsg);
         addToast(errorMsg, 'error');
+        setSavingNaukriCred(false);
       }
     } catch (err) {
       console.error('Save credentials error:', err);
       const data = err.response?.data;
       const isInvalid = data?.isInvalidCredentials || /invalid/i.test(data?.message || '');
       const errorMsg = isInvalid
-        ? 'Invalid Credential, Please Try Again'
-        : (data?.message || err.message || 'Invalid Credential, Please Try Again');
+        ? 'Invalid credential, pls try again'
+        : (data?.message || err.message || 'Invalid credential, pls try again');
       setNaukriCredError(errorMsg);
       addToast(errorMsg, 'error');
-    } finally {
       setSavingNaukriCred(false);
     }
   };
@@ -1105,8 +1130,10 @@ const AutoApply = () => {
                     type="submit"
                     className="btn btn-primary btn-sm"
                     disabled={savingNaukriCred}
+                    style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
                   >
-                    {savingNaukriCred ? 'Saving Credentials...' : 'Save & Connect Credential'}
+                    <Play size={14} />
+                    {savingNaukriCred ? 'Connecting & Verifying...' : 'Start Auto-Apply'}
                   </button>
                 </div>
               </div>

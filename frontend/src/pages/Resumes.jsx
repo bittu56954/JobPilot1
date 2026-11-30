@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { fetchResumesRequest } from '../redux/slices/resumesSlice';
 import {
   FileText,
   Upload,
@@ -19,11 +21,15 @@ import api from '../services/api';
 
 const Resumes = () => {
   const { addToast } = useToast();
-  const [resumes, setResumes] = useState([]);
+  const dispatch = useDispatch();
+  const { items: reduxResumes } = useSelector((state) => state.resumes);
+  const [localResumes, setLocalResumes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [selectedResume, setSelectedResume] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
+
+  const resumes = reduxResumes.length > 0 ? reduxResumes : localResumes;
 
   // Edit fields
   const [editSkills, setEditSkills] = useState('');
@@ -33,10 +39,11 @@ const Resumes = () => {
 
   const fetchResumes = async () => {
     setLoading(true);
+    dispatch(fetchResumesRequest());
     try {
       const res = await api.get('/resumes');
       if (res.data.success) {
-        setResumes(res.data.resumes);
+        setLocalResumes(res.data.resumes);
         if (res.data.resumes.length > 0 && !selectedResume) {
           const defaultRes = res.data.resumes.find((r) => r.isDefault) || res.data.resumes[0];
           setSelectedResume(defaultRes);

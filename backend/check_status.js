@@ -1,35 +1,25 @@
-const dns = require('dns');
-dns.setServers(['8.8.8.8', '1.1.1.1']);
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '.env') });
+const connectDB = require('./src/config/db');
 const mongoose = require('mongoose');
-require('dotenv').config();
 
-async function run() {
-  await mongoose.connect(process.env.MONGODB_URI);
-  const User = mongoose.model('User', new mongoose.Schema({ email: String, name: String }));
-  const Application = mongoose.model('Application', new mongoose.Schema({ userId: mongoose.Schema.Types.ObjectId, status: String, appliedAt: Date, createdAt: Date }, { strict: false }));
-  const user = await User.findOne({ email: 'chintu@gmail.com' });
-  console.log('User:', user?.email, user?._id);
+async function check() {
+  await connectDB();
+  const User = mongoose.model('User', new mongoose.Schema({}, { strict: false }));
+  const JobPlatformConnection = mongoose.model('JobPlatformConnection', new mongoose.Schema({}, { strict: false }));
+  const Application = mongoose.model('Application', new mongoose.Schema({}, { strict: false }));
+  const AutomationSettings = mongoose.model('AutomationSettings', new mongoose.Schema({}, { strict: false }));
 
-  const apps = await Application.find({ userId: user._id }).lean();
-  const counts = {};
-  for (const a of apps) {
-    counts[a.status] = (counts[a.status] || 0) + 1;
-  }
-  console.log('Status breakdown:', counts);
+  const users = await User.find({}, 'name email').lean();
+  const conns = await JobPlatformConnection.find({}, 'platformKey authorizationStatus statusNotice naukriAccountIdentifier').lean();
+  const settings = await AutomationSettings.find({}, 'naukriEnabled automationStatus todayJobsDiscovered todaySubmittedApplications').lean();
+  const appCount = await Application.countDocuments();
+  const recentApps = await Application.find({}, 'status notes applicationPlatform externalReferenceId createdAt').sort({ createdAt: -1 }).limit(10).lean();
 
-  const appliedApps = apps.filter(a => a.status && a.status.includes('Applied'));
-  console.log('Total Applied Apps count:', appliedApps.length);
-  if (appliedApps.length > 0) {
-    console.log('Sample applied app:', appliedApps[0]);
-  }
-
-  const jobs = await mongoose.model('Job', new mongoose.Schema({}, { strict: false })).find({ userId: user._id }).limit(5);
-  console.log('Jobs with userId count:', jobs.length);
-
+  console.log(JSON.stringify({ users, conns, settings, appCount, recentApps }, null, 2));
   process.exit(0);
 }
-
-run().catch(err => {
-  console.error(err);
+check().catch((err) => {
+  console.error('Check failed:', err);
   process.exit(1);
 });

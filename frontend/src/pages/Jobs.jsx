@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { fetchJobsRequest, setSelectedJob as setReduxSelectedJob } from '../redux/slices/jobsSlice';
 import {
   Search,
   Filter,
@@ -19,9 +21,13 @@ import api from '../services/api';
 
 const Jobs = () => {
   const { addToast } = useToast();
-  const [jobs, setJobs] = useState([]);
+  const dispatch = useDispatch();
+  const { items: reduxJobs } = useSelector((state) => state.jobs);
+  const [localJobs, setLocalJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  const jobs = reduxJobs.length > 0 ? reduxJobs : localJobs;
 
   // Filters
   const [search, setSearch] = useState('');
@@ -36,6 +42,7 @@ const Jobs = () => {
   const fetchJobs = async () => {
     setLoading(true);
     setError(null);
+    dispatch(fetchJobsRequest({ search, location, workplaceType, employmentType }));
     try {
       const params = new URLSearchParams();
       if (search) params.append('search', search);
@@ -45,7 +52,7 @@ const Jobs = () => {
 
       const res = await api.get(`/jobs?${params.toString()}`);
       if (res.data.success) {
-        setJobs(res.data.items);
+        setLocalJobs(res.data.items);
       }
     } catch (err) {
       setError(err.message || 'Failed to load jobs from verified feeds');

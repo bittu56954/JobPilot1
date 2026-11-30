@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
+    host: true,
     port: 5173,
     watch: {
       ignored: [
@@ -18,8 +19,8 @@ export default defineConfig({
         target: 'http://127.0.0.1:5000',
         changeOrigin: true,
         secure: false,
-        timeout: 60000,
-        proxyTimeout: 60000,
+        timeout: 180000,
+        proxyTimeout: 180000,
         // Suppress built-in noisy ECONNREFUSED terminal logs during server startup/restarts
         onError: (err, req, res) => {
           if (res && typeof res.writeHead === 'function' && !res.headersSent) {

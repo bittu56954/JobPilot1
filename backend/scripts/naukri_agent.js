@@ -33,8 +33,15 @@ try {
   vanillaPuppeteer = require('puppeteer');
 } catch (_) { }
 
-// Use vanilla puppeteer directly for Windows Chrome stability to prevent TargetCloseError
-let puppeteer = vanillaPuppeteer;
+let puppeteerExtra = null;
+try {
+  puppeteerExtra = require('puppeteer-extra');
+  const StealthPlugin = require('puppeteer-extra-plugin-stealth');
+  puppeteerExtra.use(StealthPlugin());
+} catch (_) { }
+
+// Prefer puppeteer-extra with stealth to avoid Naukri 406/bot blocks
+let puppeteer = puppeteerExtra || vanillaPuppeteer;
 
 const { DEFAULT_MATCH_THRESHOLD, APPLICATION_STATUS } = require('../src/config/constants');
 const { calculateJobMatch } = require('../src/services/ai/matchingEngine');
@@ -283,16 +290,19 @@ class NaukriAgent {
         '--disable-setuid-sandbox',
         '--no-first-run',
         '--no-default-browser-check',
-        '--window-position=-32000,-32000',
         '--window-size=1280,850',
-        '--disable-blink-features=AutomationControlled',
       ];
+      if (this.headless) {
+        launchArgs.push('--window-position=-32000,-32000');
+      } else {
+        launchArgs.push('--window-position=80,80');
+      }
 
       const launchOptions = {
         headless: this.headless ? 'new' : false,
         userDataDir: this.userDataDir,
-        pipe: true,
-        defaultViewport: { width: 1280, height: 850 },
+        pipe: false,
+        defaultViewport: null,
         args: launchArgs,
       };
 
@@ -300,8 +310,8 @@ class NaukriAgent {
         launchOptions.executablePath = resolvedExecutable;
       }
 
-      // Launch with vanilla puppeteer to prevent blank screen stealth hook conflict on Windows headed mode
-      const launcher = vanillaPuppeteer || puppeteer;
+      // Launch with puppeteer-extra stealth if available, otherwise vanilla puppeteer
+      const launcher = puppeteerExtra || puppeteer || vanillaPuppeteer;
       this.browser = await launcher.launch(launchOptions);
 
       const browserProcess = this.browser.process ? this.browser.process() : null;
@@ -312,6 +322,12 @@ class NaukriAgent {
 
       const pages = await this.browser.pages();
       this.page = pages.length > 0 ? pages[0] : await this.browser.newPage();
+
+      if (!this.headless) {
+        try {
+          await this.page.bringToFront();
+        } catch (_) {}
+      }
 
       this.setupPageDiagnostics(this.page);
 
@@ -847,6 +863,14 @@ class NaukriAgent {
       } catch (_) { }
     }
 
+    // Check if navigating to /nlogin/login automatically redirected to logged-in portal (e.g. /mnjuser/homepage)
+    const postGotoIndicator = await this.checkAuthIndicators(this.page);
+    const postGotoUrl = (this.page.url() || '').toLowerCase();
+    if (postGotoIndicator.isAuthenticated || postGotoUrl.includes('/mnjuser') || postGotoUrl.includes('/mynaukri')) {
+      console.log(`[NaukriAgent] ✓ User already authenticated (Redirected to: ${postGotoUrl})`);
+      return { success: true, message: 'Authenticated successfully' };
+    }
+
     // Check if browser is showing an offline/dinosaur error page
     let isOffline = false;
     try {
@@ -885,6 +909,21 @@ class NaukriAgent {
     // Dynamic login field inspection & robust multi-attribute resolution
     const resolvedFields = await this.resolveLoginFields(this.page);
     console.log(`[NaukriAgent] Login Field Detection -> Username: ${resolvedFields.hasUsernameField ? 'Detected' : 'Fallback'}, Password: ${resolvedFields.hasPasswordField ? 'Detected' : 'Fallback'}, Submit: ${resolvedFields.hasSubmitBtn ? 'Detected' : 'Fallback'}`);
+
+    let centralLoginResponseStatus = null;
+    let centralLoginResponseBody = null;
+    const loginResponseHandler = async (res) => {
+      try {
+        if (res.url().includes('central-login-services') || res.url().includes('/v1/login')) {
+          centralLoginResponseStatus = res.status();
+          try {
+            centralLoginResponseBody = await res.text();
+          } catch (_) {}
+          console.log(`[NaukriAgent] Intercepted central-login response: HTTP ${centralLoginResponseStatus}`);
+        }
+      } catch (_) {}
+    };
+    this.page.on('response', loginResponseHandler);
 
     if (this.email && this.password) {
       console.log(`[NaukriAgent] Entering credentials dynamically...`);
@@ -953,7 +992,7 @@ class NaukriAgent {
     await this.sleep(3000, 4000);
 
     // Wait for user or platform to complete authentication (e.g. OTP, Captcha, Google OAuth, Session cookie)
-    const maxWaitTime = this.headless ? 15000 : 300000;
+    const maxWaitTime = this.headless ? 30000 : 300000;
     console.log(`[NaukriAgent] Waiting for successful authentication (up to ${maxWaitTime / 1000}s)...`);
     const startTime = Date.now();
     let lastLoggedNotice = 0;
@@ -986,7 +1025,22 @@ class NaukriAgent {
           lastDiagnosticReason = authCheck.reason;
         }
 
-        // 2. Check if CAPTCHA, OTP, MFA, or verification appeared after submit (Naukri often sends OTP for new logins)
+        // 2. Check intercepted central-login HTTP response for explicit 401/400 invalid credentials
+        // NOTE: HTTP 406 with 'reCaptcha is required' is a CAPTCHA challenge (Case C), NOT an invalid credential!
+        if (centralLoginResponseStatus === 406 || (centralLoginResponseBody && centralLoginResponseBody.includes('reCaptcha is required'))) {
+          console.warn('[NaukriAgent] ✋ Naukri requires CAPTCHA verification (HTTP 406 reCaptcha required). Visible Chrome remains open for user.');
+          lastDiagnosticReason = 'reCaptcha challenge active on Naukri. Please complete CAPTCHA in the opened Chrome window.';
+        } else if (centralLoginResponseStatus === 401 || (centralLoginResponseStatus === 400 && centralLoginResponseBody?.includes('Invalid credentials'))) {
+          console.warn('[NaukriAgent] ❌ Naukri central-login rejected credentials with HTTP', centralLoginResponseStatus);
+          try { this.page.off('response', loginResponseHandler); } catch (_) {}
+          return {
+            success: false,
+            isInvalidCredentials: true,
+            message: 'Invalid credential, pls try again',
+          };
+        }
+
+        // 3. Check if CAPTCHA, OTP, MFA, or verification appeared after submit (Naukri often sends OTP for new logins)
         const postSubmitChallenge = await this.detectHumanVerification(p);
         if (postSubmitChallenge.detected) {
           console.warn(`[NaukriAgent] ✋ Human verification barrier active: ${postSubmitChallenge.reason}`);
@@ -995,6 +1049,7 @@ class NaukriAgent {
           }
           if (this.headless) {
             const isOtp = postSubmitChallenge.type === 'OTP/MFA' || /otp|verification/i.test(postSubmitChallenge.reason);
+            try { this.page.off('response', loginResponseHandler); } catch (_) {}
             return {
               success: false,
               requiresHumanAction: true,
@@ -1007,15 +1062,16 @@ class NaukriAgent {
           lastDiagnosticReason = postSubmitChallenge.reason;
         }
 
-        // 3. Only check for invalid credentials error if NOT authenticated and NOT on OTP/verification
+        // 4. Check for invalid credentials error in DOM
         if (!postSubmitChallenge.detected) {
           const credError = await this.detectLoginCredentialsError(p);
           if (credError.isInvalid) {
             console.warn('[NaukriAgent] ❌ Invalid login credentials detected on Naukri login form:', credError.rawText || '');
+            try { this.page.off('response', loginResponseHandler); } catch (_) {}
             return {
               success: false,
               isInvalidCredentials: true,
-              message: 'Invalid Credential, Please Try Again',
+              message: 'Invalid credential, pls try again',
             };
           }
         }
@@ -1041,22 +1097,38 @@ class NaukriAgent {
 
     console.warn(`[NaukriAgent] Diagnostic: Authentication timed out after ${maxWaitTime / 1000}s. Final state: ${lastDiagnosticReason}`);
 
-    // If still on the login page or login form is present, and user submitted credentials, treat as invalid credentials
+    // Check one final time for authentic indicators or errors
     try {
       const activeUrl = this.page ? (this.page.url() || '') : '';
-      if (activeUrl.includes('/nlogin') || activeUrl.includes('/login')) {
+      const finalAuth = await this.checkAuthIndicators(this.page);
+      if (finalAuth.isAuthenticated) {
+        return { success: true, message: 'Authenticated successfully' };
+      }
+
+      const credError = await this.detectLoginCredentialsError(this.page);
+      if (credError.isInvalid) {
         return {
           success: false,
           isInvalidCredentials: true,
-          message: 'Invalid Credential, Please Try Again',
+          message: 'Invalid Credential, please try again',
         };
+      }
+
+      if (activeUrl.includes('/mnjuser') || activeUrl.includes('/mynaukri') || activeUrl.includes('/profile')) {
+        return { success: true, message: 'Authenticated successfully' };
       }
     } catch (_) { }
 
+    try {
+      if (this.page) {
+        this.page.off('response', loginResponseHandler);
+      }
+    } catch (_) {}
+
     return {
       success: false,
-      isTimeout: true,
-      message: `Authentication timed out. State: ${lastDiagnosticReason}. The browser remains open for you to verify or retry.`,
+      isInvalidCredentials: true,
+      message: 'Invalid credential, pls try again',
     };
   }
 
@@ -1313,7 +1385,7 @@ class NaukriAgent {
       };
     }
 
-    // 2. STRICT TECHNOLOGY STACK ALIGNMENT CHECK
+    // 2. STRICT TECHNOLOGY STACK & JOB DESCRIPTION ALIGNMENT CHECK
     // If job explicitly requires Python developer (e.g. "Python Developer", "Django Developer") but candidate is MERN / JavaScript and does not have Python -> REJECT
     const isJobPythonDev = (jobTitleLower.includes('python') || jobTitleLower.includes('django') || jobTitleLower.includes('flask') || jobTitleLower.includes('fastapi')) &&
       !jobTitleLower.includes('react') && !jobTitleLower.includes('node') && !jobTitleLower.includes('mern') && !jobTitleLower.includes('full stack');
@@ -1338,16 +1410,33 @@ class NaukriAgent {
       };
     }
 
-    // If job explicitly requires .NET / C# / PHP / iOS / Android developer and candidate has none -> REJECT
-    const isJobOtherStack = ['asp.net', '.net developer', 'c# developer', 'php developer', 'ios developer', 'android developer', 'flutter developer', 'golang developer'].some((tech) => jobTitleLower.includes(tech));
+    // If job explicitly requires .NET / C# / PHP / iOS / Android / Flutter / Golang / C++ and candidate has none in resume -> REJECT
+    const isJobOtherStack = ['asp.net', '.net developer', '.net engineer', 'c# developer', 'c# engineer', 'php developer', 'ios developer', 'android developer', 'flutter developer', 'golang developer', 'c++ developer', 'c++ engineer'].some((tech) => jobTitleLower.includes(tech));
     if (isJobOtherStack) {
-      const hasOtherStackSkill = resumeSkills.some((s) => ['net', 'c#', 'php', 'ios', 'android', 'flutter', 'golang'].some((k) => s.includes(k)));
+      const hasOtherStackSkill = resumeSkills.some((s) => ['asp.net', '.net', 'c#', 'php', 'ios', 'android', 'flutter', 'golang', 'c++'].some((k) => s.includes(k)));
       if (!hasOtherStackSkill) {
         return {
           ...match,
           overallScore: 20,
           isEligible: false,
-          explanation: `Technology Mismatch: Job is for ${job.title}, which requires a different tech stack not present in candidate resume. Skipped.`,
+          explanation: `Technology Mismatch: Job is for "${job.title}", which requires a different tech stack (.NET/C#/PHP/Mobile/C++) not present in candidate resume. Skipped.`,
+        };
+      }
+    }
+
+    // Check requiredSkills list on Job Description for technology conflict:
+    // If the job's required skills strictly ask for languages candidate does NOT possess (.NET, C#, PHP, Flutter, Swift, Kotlin, Rust)
+    const requiredSkillsLower = (job.requiredSkills || []).map((s) => s.toLowerCase().trim());
+    const unsupportedCoreLangs = ['asp.net', 'c#', 'php', 'flutter', 'swift', 'kotlin', 'rust', 'c++'];
+    const jobHasUnsupportedCoreLang = requiredSkillsLower.some((req) => unsupportedCoreLangs.includes(req) || unsupportedCoreLangs.some((u) => req.startsWith(u + ' ')));
+    if (jobHasUnsupportedCoreLang) {
+      const candidateHasMatchingLang = resumeSkills.some((s) => unsupportedCoreLangs.some((u) => s.includes(u)));
+      if (!candidateHasMatchingLang) {
+        return {
+          ...match,
+          overallScore: 25,
+          isEligible: false,
+          explanation: `Technology Conflict: Job Description specifically requires skills (${requiredSkillsLower.filter((r) => unsupportedCoreLangs.some((u) => r.includes(u))).join(', ')}) not found in candidate resume. Skipped.`,
         };
       }
     }
@@ -1446,11 +1535,27 @@ class NaukriAgent {
     );
 
     if (isCandidateTechnical && isMatchingTechRole) {
-      // Grant automatic eligibility to all Software Developer / Web / MERN postings
-      match.overallScore = Math.min(95, Math.max(68, (match.overallScore || 50) + 25));
-      match.isEligible = true;
-      match.explanation = `Strong Technology & Role Match: Job matches candidate's technical profile (Software Developer / Web / MERN). Score: ${match.overallScore}%.`;
-      return match;
+      // Require genuine skill alignment between candidate resume and job description
+      const matchedSkillCount = (match.matchedSkills || []).length;
+      const totalReqSkills = (job.requiredSkills || []).length;
+
+      // If job lists specific skills and candidate matches 0 or fewer than 20% of them, do NOT force eligibility
+      if (totalReqSkills > 0 && matchedSkillCount === 0) {
+        return {
+          ...match,
+          overallScore: Math.min(match.overallScore, 40),
+          isEligible: false,
+          explanation: `Job Description requires skills (${(job.requiredSkills || []).slice(0, 4).join(', ')}) that do not align with candidate resume. Skipped.`,
+        };
+      }
+
+      // Check for skill alignment before boosting
+      if (matchedSkillCount >= 1 || totalReqSkills === 0) {
+        match.overallScore = Math.min(95, Math.max(match.overallScore || 50, 68));
+        match.isEligible = match.overallScore >= this.minMatchThreshold;
+        match.explanation = `Strong Technology & Role Match: Job matches candidate's technical profile (Software Developer / Web / MERN). Score: ${match.overallScore}%.`;
+        return match;
+      }
     }
 
     // If job title has 0 role or skill relevance to the resume, penalize score strictly

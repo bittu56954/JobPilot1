@@ -1,4 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { fetchApplicationsRequest } from '../redux/slices/applicationsSlice';
+import { APPLICATION_COLUMNS } from '../constants/tableColumns';
 import {
   Send,
   Download,
@@ -26,32 +29,44 @@ const STATUS_TABS = [
 
 const Applications = () => {
   const { addToast } = useToast();
-  const [applications, setApplications] = useState([]);
+  const dispatch = useDispatch();
+  const { items: reduxApplications, loading: reduxLoading } = useSelector((state) => state.applications);
+  const [localApplications, setLocalApplications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState('all');
+
+  const applications = reduxApplications.length > 0 ? reduxApplications : localApplications;
 
   // Status update modal / form
   const [selectedApp, setSelectedApp] = useState(null);
   const [newStatus, setNewStatus] = useState('');
   const [statusNotes, setStatusNotes] = useState('');
 
-  const fetchApplications = async () => {
-    setLoading(true);
+  const fetchApplications = async (isBackground = false) => {
+    if (!isBackground) setLoading(true);
+    dispatch(fetchApplicationsRequest(statusFilter === 'all' ? undefined : statusFilter));
     try {
       const url = statusFilter === 'all' ? '/applications' : `/applications?status=${statusFilter}`;
       const res = await api.get(url);
       if (res.data.success) {
-        setApplications(res.data.applications);
+        setLocalApplications(res.data.applications);
       }
     } catch (err) {
-      addToast(err.message, 'error');
+      if (!isBackground) {
+        addToast(err.message, 'error');
+      }
     } finally {
-      setLoading(false);
+      if (!isBackground) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchApplications();
+    fetchApplications(false);
+    // Real-time 2-second background refresh so new applications appear instantly
+    const interval = setInterval(() => {
+      fetchApplications(true);
+    }, 2000);
+    return () => clearInterval(interval);
   }, [statusFilter]);
 
   const handleUpdateStatus = async (e) => {
@@ -137,12 +152,21 @@ const Applications = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
             <thead>
               <tr style={{ backgroundColor: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-light)' }}>
-                <th style={{ padding: '14px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem' }}>COMPANY & POSITION</th>
-                <th style={{ padding: '14px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem' }}>STATUS</th>
-                <th style={{ padding: '14px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem' }}>MATCH SCORE</th>
-                <th style={{ padding: '14px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem' }}>DETAILS & REASON</th>
-                <th style={{ padding: '14px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem' }}>SUBMISSION DATE</th>
-                <th style={{ padding: '14px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', textAlign: 'right' }}>ACTIONS</th>
+                {APPLICATION_COLUMNS.map((col) => (
+                  <th
+                    key={col.key}
+                    style={{
+                      padding: '14px 18px',
+                      fontWeight: 700,
+                      color: 'var(--text-muted)',
+                      fontSize: '0.75rem',
+                      minWidth: col.minWidth,
+                      textAlign: col.align || 'left'
+                    }}
+                  >
+                    {col.label}
+                  </th>
+                ))}
               </tr>
             </thead>
             <tbody>

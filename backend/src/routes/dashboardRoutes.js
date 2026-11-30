@@ -6,6 +6,7 @@ const dashCtrl = require('../controllers/dashboardController');
 router.use(protect);
 
 // API-071: Get real-time dashboard summary metrics & KPI cards
+router.get('/', dashCtrl.getDashboardSummary);
 router.get('/summary', dashCtrl.getDashboardSummary);
 router.get('/stats', dashCtrl.getDashboardSummary);
 

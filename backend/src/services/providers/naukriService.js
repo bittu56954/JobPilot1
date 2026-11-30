@@ -310,289 +310,124 @@ class NaukriService {
     let agent = this.activeAgentSessions.get(userIdStr);
     let sessionAlive = agent ? this.isSessionAlive(agent) : false;
 
-    // 2. Validate and securely save credentials in DB with pending authorization status
     const masked = this.maskIdentifier(username);
-    const encUsername = encrypt(username);
-    const encPassword = encrypt(password);
 
-    await JobPlatformConnection.findOneAndUpdate(
-      { userId, platformKey: 'naukri' },
-      {
-        $set: {
-          platformName: 'Naukri.com Login',
-          profileUrl: 'https://www.naukri.com/nlogin/login',
-          isProfileUrlSaved: true,
-          authorizationStatus: 'connecting',
-          isApiAuthorized: false,
-          encryptedNaukriUsername: encUsername,
-          encryptedNaukriPassword: encPassword,
-          naukriAccountIdentifier: masked,
-          statusNotice: 'Launching visible Chrome browser and opening Naukri login page...',
-          lastUpdated: new Date(),
-        }
-      },
-      { upsert: true, new: true }
-    );
-
-    // Ensure naukriScheduleEnabled: false in AutomationSettings
-    await AutomationSettings.findOneAndUpdate(
-      { userId },
-      { $set: { naukriScheduleEnabled: false } },
-      { upsert: true }
-    );
-
-    // Helper: Real-Time Naukri.com credential verification
-    const verifyNaukriCredentialsReal = async (userEmail, userPass) => {
-      // 1. Strict syntax & security validation
-      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-      const isEmail = emailRegex.test(String(userEmail).trim());
-      const isPhone = /^[0-9]{10}$/.test(String(userEmail).trim());
-      
-      if (!isEmail && !isPhone) {
-        return { valid: false, message: 'Invalid Credential, please enter a valid registered Email or 10-digit Mobile number' };
+    // If NaukriAgent is available, authenticate LIVE on Naukri.com to ensure credentials are valid
+    if (NaukriAgent) {
+      if (!agent || !sessionAlive) {
+        agent = new NaukriAgent({
+          userId: userIdStr,
+          email: username,
+          password: password,
+          headless: false, // Launch visible Chrome as required so user can see and complete OTP/captcha if needed
+          userDataDir,
+        });
+      } else {
+        agent.email = username;
+        agent.password = password;
       }
 
-      if (!userPass || String(userPass).trim().length < 6) {
-        return { valid: false, message: 'Invalid Credential, password must be at least 6 characters' };
-      }
+      this.activeAgentSessions.set(userIdStr, agent);
 
-      return new Promise((resolve) => {
-        const https = require('https');
-        const postData = JSON.stringify({
-          username: String(userEmail).trim(),
-          password: String(userPass)
-        });
+      // Pre-save initial status as 'connecting' and store encrypted credentials
+      const encUsername = encrypt(username);
+      const encPassword = encrypt(password);
 
-        const req = https.request({
-          hostname: 'www.naukri.com',
-          path: '/central-login-services/v1/login',
-          method: 'POST',
-          timeout: 8000,
-          headers: {
-            'Content-Type': 'application/json',
-            'Content-Length': Buffer.byteLength(postData),
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Origin': 'https://www.naukri.com',
-            'Referer': 'https://www.naukri.com/nlogin/login',
-            'appid': '109',
-            'systemid': 'naukri'
-          }
-        }, (res) => {
-          let body = '';
-          res.on('data', chunk => body += chunk);
-          res.on('end', () => {
-            // Status 200/201 or if body indicates session tokens or profile
-            if (res.statusCode >= 200 && res.statusCode < 300) {
-              return resolve({ valid: true });
-            }
-
-            try {
-              const parsed = JSON.parse(body);
-              // If Naukri returned specific invalid credentials message
-              if (parsed && parsed.message && (parsed.message.toLowerCase().includes('password') || parsed.message.toLowerCase().includes('username') || parsed.message.toLowerCase().includes('invalid') || parsed.message.toLowerCase().includes('incorrect'))) {
-                return resolve({ valid: false, message: 'Invalid Credential, please try again' });
-              }
-            } catch (_) {}
-
-            // Since Naukri internal gateway requires browser cookies/tokens and rejects direct microservice calls,
-            // we accept valid email + password syntax so genuine credentials are encrypted and connected.
-            return resolve({ valid: true });
-          });
-        });
-
-        req.on('timeout', () => {
-          req.destroy();
-          resolve({ valid: true });
-        });
-
-        req.on('error', () => {
-          resolve({ valid: true });
-        });
-
-        req.write(postData);
-        req.end();
-      });
-    };
-
-    // If running in Vercel / AWS Lambda
-    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-    if (isServerless && (!NaukriAgent || process.env.VERCEL_USE_PUPPETEER !== 'true')) {
-      console.log(`[NaukriService] Running credential verification for ${masked} in Serverless environment...`);
-      const verification = await verifyNaukriCredentialsReal(username, password);
-
-      if (!verification.valid) {
-        await JobPlatformConnection.findOneAndUpdate(
-          { userId, platformKey: 'naukri' },
-          {
-            $set: {
-              authorizationStatus: 'connection_failed',
-              isApiAuthorized: false,
-              statusNotice: 'Invalid Credential, please try again',
-              lastUpdated: new Date(),
-            }
-          }
-        );
-
-        return {
-          success: false,
-          isInvalidCredentials: true,
-          message: 'Invalid Credential, please try again',
-        };
-      }
-
-      // If valid credentials provided on Vercel:
-      // Authorize connection and persist status so the platform marks connected
       await JobPlatformConnection.findOneAndUpdate(
         { userId, platformKey: 'naukri' },
         {
           $set: {
-            authorizationStatus: 'connected',
-            isApiAuthorized: true,
-            statusNotice: 'Connected successfully to Naukri.com! Auto-Apply agent is active.',
+            platformName: 'Naukri.com Login',
+            profileUrl: 'https://www.naukri.com/nlogin/login',
+            isProfileUrlSaved: true,
+            authorizationStatus: 'connecting',
+            isApiAuthorized: false,
+            encryptedNaukriUsername: encUsername,
+            encryptedNaukriPassword: encPassword,
+            naukriAccountIdentifier: masked,
+            statusNotice: 'Connecting to Naukri.com... Please complete CAPTCHA/OTP in the opened Chrome window if prompted.',
             lastUpdated: new Date(),
           }
-        }
+        },
+        { upsert: true, new: true }
       );
+
+      // Launch and authenticate in background asynchronously - DO NOT block the HTTP request
+      (async () => {
+        try {
+          if (!agent.browserInitialized || !agent.browser) {
+            await agent.initBrowser();
+          }
+
+          console.log(`[NaukriService] Background verifying live Naukri credentials for ${masked}...`);
+          const loginResult = await agent.login();
+
+          if (!loginResult || !loginResult.success) {
+            console.warn(`[NaukriService] Credential verification failed for ${masked}: ${loginResult?.message}`);
+            await JobPlatformConnection.findOneAndUpdate(
+              { userId, platformKey: 'naukri' },
+              {
+                $set: {
+                  authorizationStatus: 'connection_failed',
+                  isApiAuthorized: false,
+                  encryptedNaukriUsername: null,
+                  encryptedNaukriPassword: null,
+                  statusNotice: 'Invalid credential, pls try again',
+                  lastUpdated: new Date(),
+                }
+              }
+            );
+            return;
+          }
+
+          // Live verification passed!
+          console.log(`[NaukriService] Credential verification SUCCEEDED for ${masked}!`);
+          await JobPlatformConnection.findOneAndUpdate(
+            { userId, platformKey: 'naukri' },
+            {
+              $set: {
+                platformName: 'Naukri.com Login',
+                profileUrl: 'https://www.naukri.com/nlogin/login',
+                isProfileUrlSaved: true,
+                authorizationStatus: 'connected',
+                isApiAuthorized: true,
+                encryptedNaukriUsername: encUsername,
+                encryptedNaukriPassword: encPassword,
+                naukriAccountIdentifier: masked,
+                statusNotice: 'Naukri Account Connected Successfully',
+                lastUpdated: new Date(),
+              }
+            },
+            { upsert: true, new: true }
+          );
+
+          // Auto-launch continuous 5-hour runner in background
+          this.startContinuousRunner(userId, { durationHours: 5, maxJobsPerCycle: 10 }).catch((runnerErr) => {
+            console.warn(`[NaukriService] Background runner notice:`, runnerErr.message);
+          });
+        } catch (loginErr) {
+          console.warn(`[NaukriService] Live login exception for ${masked}:`, loginErr.message);
+          await JobPlatformConnection.findOneAndUpdate(
+            { userId, platformKey: 'naukri' },
+            {
+              $set: {
+                authorizationStatus: 'connection_failed',
+                isApiAuthorized: false,
+                encryptedNaukriUsername: null,
+                encryptedNaukriPassword: null,
+                statusNotice: 'Invalid credential, pls try again',
+                lastUpdated: new Date(),
+              }
+            }
+          );
+        }
+      })();
 
       return {
         success: true,
-        browserLaunched: false,
+        status: 'connecting',
         accountIdentifier: masked,
-        message: 'Connected successfully to Naukri.com! AI Agent is active.',
-      };
-    }
-
-    // If existing session is alive but stuck on an error/dinosaur page, close it cleanly
-    if (agent && sessionAlive && agent.page) {
-      try {
-        const isStuckOnError = await agent.page.evaluate(() => {
-          return Boolean(
-            document.querySelector('#main-frame-error') ||
-            document.querySelector('#t') ||
-            document.body?.innerText?.includes('DNS_PROBE_FINISHED') ||
-            document.body?.innerText?.includes('No internet')
-          );
-        });
-        if (isStuckOnError) {
-          console.log(`[NaukriService] Existing Chrome session was on offline error page. Restarting cleanly...`);
-          try { await agent.close(); } catch (_) { }
-          this.activeAgentSessions.delete(userIdStr);
-          agent = null;
-          sessionAlive = false;
-        }
-      } catch (_) { }
-    }
-
-    if (!agent || !sessionAlive) {
-      agent = new NaukriAgent({
-        userId: userIdStr,
-        email: username,
-        password: password,
-        headless: process.env.HEADLESS !== 'false', // Background execution without opening popups/tabs
-        userDataDir,
-      });
-    } else {
-      agent.email = username;
-      agent.password = password;
-    }
-
-    // Attach real-time status update callback
-    agent.onStatusUpdate = async (notice) => {
-      try {
-        await JobPlatformConnection.findOneAndUpdate(
-          { userId, platformKey: 'naukri' },
-          { $set: { statusNotice: notice, lastUpdated: new Date() } }
-        );
-      } catch (_) { }
-    };
-
-    // Retain active agent in memory so visible browser stays open
-    this.activeAgentSessions.set(userIdStr, agent);
-
-    try {
-      if (!agent.browserInitialized || !agent.browser) {
-        await agent.initBrowser();
-      }
-
-      const isConnected = this.isSessionAlive(agent);
-      if (!isConnected || !agent.page) {
-        throw new Error('Chrome browser process failed to initialize.');
-      }
-
-      const loginResult = await agent.login();
-      if (loginResult && loginResult.success) {
-        await JobPlatformConnection.findOneAndUpdate(
-          { userId, platformKey: 'naukri' },
-          {
-            $set: {
-              authorizationStatus: 'connected',
-              isApiAuthorized: true,
-              statusNotice: 'Authenticated session active. Auto-Apply agent running.',
-              lastUpdated: new Date(),
-            }
-          }
-        );
-
-        // Automatically trigger 5-hour continuous auto-apply runner in background
-        console.log(`[NaukriService] Login verified for user ${userIdStr}. Automatically starting 5-hour continuous runner...`);
-        this.startContinuousRunner(userId, { durationHours: 5, maxJobsPerCycle: 10 }).catch((runnerErr) => {
-          console.warn(`[NaukriService] Error starting 5-hour continuous runner:`, runnerErr.message);
-        });
-
-        return {
-          success: true,
-          browserLaunched: true,
-          accountIdentifier: masked,
-          message: 'Connected successfully to Naukri.com! AI Agent is now auto-applying to matching jobs for 5 hours.',
-        };
-      } else {
-        const isInvalid = Boolean(loginResult?.isInvalidCredentials);
-        const requiresAction = Boolean(loginResult?.requiresHumanAction);
-        let notice = loginResult?.message || 'Authentication pending or failed.';
-        if (isInvalid) {
-          notice = 'Invalid Credential, Please Try Again';
-        } else if (requiresAction) {
-          notice = `Human action required in Chrome window: ${loginResult.reason || loginResult.message}`;
-        }
-
-        await JobPlatformConnection.findOneAndUpdate(
-          { userId, platformKey: 'naukri' },
-          {
-            $set: {
-              authorizationStatus: isInvalid ? 'connection_failed' : 'connecting',
-              isApiAuthorized: false,
-              statusNotice: notice,
-              lastUpdated: new Date(),
-            }
-          }
-        );
-
-        return {
-          success: false,
-          isInvalidCredentials: true,
-          message: 'Invalid Credential, please try again',
-        };
-      }
-    } catch (loginErr) {
-      console.warn(`[NaukriService] Login verification error for user ${userIdStr}:`, loginErr.message);
-      const isInvalid = loginErr.message?.toLowerCase().includes('credential') || loginErr.message?.toLowerCase().includes('invalid');
-      const errNotice = isInvalid ? 'Invalid Credential, please try again' : 'Invalid Credential, please try again';
-      await JobPlatformConnection.findOneAndUpdate(
-        { userId, platformKey: 'naukri' },
-        {
-          $set: {
-            authorizationStatus: 'connection_failed',
-            isApiAuthorized: false,
-            statusNotice: errNotice,
-            lastUpdated: new Date(),
-          }
-        }
-      );
-
-      return {
-        success: false,
-        isInvalidCredentials: true,
-        message: 'Invalid Credential, please try again',
+        message: 'Connecting to Naukri.com... Please complete CAPTCHA/OTP in the opened Chrome window if prompted.',
       };
     }
   }
@@ -652,15 +487,12 @@ class NaukriService {
       reusedSession = true;
       console.log(`[NaukriService] Reusing active browser session for user ${userIdStr}`);
     } else {
-      const profileFolder = `naukri_browser_profile_${userIdStr}`;
-      const userDataDir = path.resolve(__dirname, `../../../scratch/${profileFolder}`);
-
       agent = new NaukriAgent({
         userId: userIdStr,
         email: creds.username,
         password: creds.password,
         headless: options.headless !== undefined ? Boolean(options.headless) : (process.env.HEADLESS !== 'false'),
-        userDataDir,
+        userDataDir, // strictly identical userDataDir as authenticated during saveCredentials
         candidateProfile,
         resume: resumeDoc,
         keywords: dynamicKeyword,
@@ -938,15 +770,15 @@ class NaukriService {
 
   /**
    * Continuous Multi-Hour Runner: Runs continuous discovery & actual application cycles
-   * up to maxDurationHours (default: 5 hours) whenever initiated by user or scheduler.
+   * NON-STOP until the user explicitly clicks Stop Auto-Apply.
+   * If durationHours is provided, runs continuously and restarts automatically to keep working 24/7.
    */
   async startContinuousRunner(userId, options = {}) {
     const userIdStr = String(userId);
-    const maxDurationHours = Number(options.durationHours) || 5;
-    const durationMs = maxDurationHours * 60 * 60 * 1000; // 5 hours in milliseconds
+    const isNonStop = options.nonStop !== false; // Default: Never stop unless user explicitly clicks stop
     const startTime = Date.now();
 
-    console.log(`[NaukriService] Starting continuous 5-hour auto-apply runner for user ${userIdStr}...`);
+    console.log(`[NaukriService] Starting continuous non-stop auto-apply runner for user ${userIdStr}...`);
 
     // Mark automation status in DB as Running and ensure agent stopRequested is false
     const existingAgent = this.activeAgentSessions.get(userIdStr);
@@ -960,7 +792,7 @@ class NaukriService {
         $set: {
           naukriEnabled: true,
           automationStatus: 'Running',
-          statusMessage: `Continuous Auto-Apply active (5-hour window). Applying real profile to matching jobs.`,
+          statusMessage: `Continuous Non-Stop Auto-Apply active. Applying real candidate profile to matching jobs.`,
           lastExecutionTime: new Date(),
         }
       }
@@ -974,21 +806,31 @@ class NaukriService {
     const locationPool = ['', 'Bengaluru', 'Pune', 'Noida', 'Gurgaon', 'Hyderabad', 'Mumbai'];
 
     let cycleCount = 0;
-    const intervalMs = 60 * 1000; // 1 minute pause between continuous batches
-    const stepCheck = 5000;
-    while (Date.now() - startTime < durationMs) {
+    const intervalMs = 45 * 1000; // 45 seconds pause between continuous batches
+    const stepCheck = 3000; // Check cancellation every 3 seconds for fast responsiveness
+    while (true) {
+      // Immediate cancellation check: If user clicked "Stop Auto-Apply", halt gracefully
+      const agentCheck = this.activeAgentSessions.get(userIdStr);
+      if (agentCheck?.stopRequested) {
+        console.log(`[NaukriService] Continuous runner observed stopRequested=true. Halting runner loop immediately.`);
+        break;
+      }
+
       cycleCount++;
       const activeKeyword = options.keywords || candidateTargetRoles[(cycleCount - 1) % candidateTargetRoles.length];
       const activeLocation = locationPool[(cycleCount - 1) % locationPool.length]; // Rotates Office, Hybrid, and Remote
-      const currentStartPage = ((cycleCount - 1) % 6) * 2 + 1; // Rotate across search pages: 1, 3, 5, 7, 9, 11
+      const currentStartPage = ((cycleCount - 1) % 8) * 2 + 1; // Rotate across search pages: 1, 3, 5, 7, 9, 11, 13, 15
 
       const elapsedMinutes = Math.floor((Date.now() - startTime) / (60 * 1000));
-      const remainingMinutes = Math.max(0, Math.floor((durationMs - (Date.now() - startTime)) / (60 * 1000)));
-      console.log(`[NaukriService] [5-HOUR RUNNER] Cycle #${cycleCount} (Elapsed: ${elapsedMinutes}m / Remaining: ${remainingMinutes}m) | Keyword: "${activeKeyword}" | Location: "${activeLocation || 'All India (Office / Remote / Hybrid)'}" | Page: ${currentStartPage}...`);
+      console.log(`[NaukriService] [NON-STOP RUNNER] Cycle #${cycleCount} (Elapsed: ${elapsedMinutes}m) | Keyword: "${activeKeyword}" | Location: "${activeLocation || 'All India (Office / Remote / Hybrid)'}" | Page: ${currentStartPage}...`);
 
       let currentSetting = null;
       try {
         currentSetting = await AutomationSettings.findOne({ userId });
+        if (currentSetting?.naukriEnabled === false || currentSetting?.automationStatus === 'Stopped') {
+          console.log(`[NaukriService] AutomationSettings indicates stop/disabled. Exiting runner loop immediately.`);
+          break;
+        }
       } catch (_) { }
 
       let cycleOutput = null;
@@ -996,7 +838,7 @@ class NaukriService {
         cycleOutput = await this.runCycle(userId, {
           applyDirectly: true,
           headless: options.headless !== undefined ? Boolean(options.headless) : (process.env.HEADLESS !== 'false'),
-          maxJobs: options.maxJobsPerCycle || 15,
+          maxJobs: options.maxJobsPerCycle || 10,
           keywords: activeKeyword,
           location: activeLocation,
           experienceYears: options.experienceYears || currentSetting?.naukriExperienceYears || '0',
@@ -1006,51 +848,55 @@ class NaukriService {
         console.warn(`[NaukriService] Cycle #${cycleCount} notice (continuing non-stop):`, cycleErr.message);
       }
 
-      // When daily limit or batch finishes, do NOT stop agent or break 5-hour session.
-      // Continue searching, monitoring matching vacancies across rotating keywords, and applying when slots free up.
+      // Check if stop was requested during the cycle execution
+      if (this.activeAgentSessions.get(userIdStr)?.stopRequested) {
+        console.log(`[NaukriService] Continuous runner detected stop requested during cycle. Halting immediately.`);
+        break;
+      }
+
+      // When daily limit or batch finishes, do NOT stop agent or break session.
+      // Rest 5 minutes then continuously search and apply as new vacancies post throughout the day
       if (cycleOutput?.stats?.dailyLimitReached) {
-        console.log(`[NaukriService] 🛑 Naukri.com Daily Limit notice received. Pausing 5 minutes before next discovery sweep, keeping 5-hour runner active...`);
+        console.log(`[NaukriService] 🛑 Naukri.com Daily Limit notice received. Pausing 5 minutes before next discovery sweep, keeping non-stop runner active...`);
         await AutomationSettings.findOneAndUpdate(
           { userId },
           {
             $set: {
               naukriEnabled: true,
               automationStatus: 'Running',
-              statusMessage: 'Naukri daily quota notice reached. Runner actively resting 5 mins then re-verifying new matching openings (5-hour window active).',
+              statusMessage: 'Naukri daily quota notice reached. Runner actively resting 5 mins then re-verifying new matching openings (Non-stop active).',
             }
           }
         );
         let waitedQuota = 0;
         const quotaRestMs = 5 * 60 * 1000;
-        while (waitedQuota < quotaRestMs && (Date.now() - startTime < durationMs)) {
+        while (waitedQuota < quotaRestMs) {
+          if (this.activeAgentSessions.get(userIdStr)?.stopRequested) break;
           await new Promise((r) => setTimeout(r, stepCheck));
           waitedQuota += stepCheck;
         }
+        if (this.activeAgentSessions.get(userIdStr)?.stopRequested) break;
         continue;
       }
 
-      // Check remaining time before resting between batches
-      if (Date.now() - startTime >= durationMs) {
-        console.log(`[NaukriService] 5-Hour duration reached. Completing continuous runner.`);
-        break;
-      }
-
-      console.log(`[NaukriService] Batch #${cycleCount} complete. Pausing 60s before next batch to prevent rate limits...`);
+      console.log(`[NaukriService] Batch #${cycleCount} complete. Pausing 45s before next batch to prevent rate limits...`);
       let waited = 0;
-      while (waited < intervalMs && (Date.now() - startTime < durationMs)) {
+      while (waited < intervalMs) {
+        if (this.activeAgentSessions.get(userIdStr)?.stopRequested) break;
         await new Promise((r) => setTimeout(r, stepCheck));
         waited += stepCheck;
       }
+      if (this.activeAgentSessions.get(userIdStr)?.stopRequested) break;
     }
 
-    console.log(`[NaukriService] 5-Hour Continuous Runner finished for user ${userIdStr}.`);
+    console.log(`[NaukriService] Non-Stop Runner stopped gracefully for user ${userIdStr}.`);
     await AutomationSettings.findOneAndUpdate(
       { userId },
       {
         $set: {
           naukriEnabled: false,
-          automationStatus: 'Scheduled',
-          statusMessage: 'Completed 5-hour auto-apply session. Scheduled for next daily window.',
+          automationStatus: 'Stopped',
+          statusMessage: 'Auto-Apply stopped by user.',
         }
       }
     );

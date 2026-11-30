@@ -1,4 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import { fetchDashboardRequest } from '../redux/slices/dashboardSlice';
+import {
+  OTP_REQUIRED_COLUMNS,
+  CONFIRMED_APPLIED_COLUMNS,
+  ACTION_REQUIRED_COLUMNS
+} from '../constants/tableColumns';
 import {
   Send,
   Upload,
@@ -27,6 +34,7 @@ import api from '../services/api';
 const Dashboard = () => {
   const { user } = useAuth();
   const { addToast } = useToast();
+  const dispatch = useDispatch();
   const fileInputRef = useRef(null);
 
   const [loading, setLoading] = useState(true);
@@ -56,8 +64,9 @@ const Dashboard = () => {
   };
 
   // Fetch verified dashboard data, applications, and uploaded resumes
-  const fetchDashboardData = async () => {
-    setLoading(true);
+  const fetchDashboardData = async (isBackground = false) => {
+    if (!isBackground) setLoading(true);
+    dispatch(fetchDashboardRequest());
     try {
       const [sumRes, appRes, resRes] = await Promise.all([
         api.get('/dashboard/summary'),
@@ -75,18 +84,20 @@ const Dashboard = () => {
         setResumes(resRes.data.resumes || []);
       }
     } catch (err) {
-      addToast(err.response?.data?.message || err.message || 'Failed to load dashboard data', 'error');
+      if (!isBackground) {
+        addToast(err.response?.data?.message || err.message || 'Failed to load dashboard data', 'error');
+      }
     } finally {
-      setLoading(false);
+      if (!isBackground) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchDashboardData();
-    // Auto-refresh dashboard metrics every 5 seconds while background agent applies
+    fetchDashboardData(false);
+    // Real-time 2-second live polling so applied jobs immediately show on dashboard
     const pollInterval = setInterval(() => {
-      fetchDashboardData();
-    }, 5000);
+      fetchDashboardData(true);
+    }, 2000);
     return () => clearInterval(pollInterval);
   }, []);
 
@@ -463,15 +474,11 @@ const Dashboard = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
               <thead>
                 <tr style={{ backgroundColor: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-light)' }}>
-                  <th style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', minWidth: '180px' }}>
-                    COMPANY & JOB TITLE
-                  </th>
-                  <th style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', minWidth: '140px' }}>
-                    JOB LOCATION
-                  </th>
-                  <th style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', minWidth: '100px' }}>
-                    MATCH SCORE
-                  </th>
+                  {OTP_REQUIRED_COLUMNS.map((col) => (
+                    <th key={col.key} style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', minWidth: col.minWidth }}>
+                      {col.label}
+                    </th>
+                  ))}
                   <th style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', minWidth: '140px' }}>
                     APPLICATION STATUS
                   </th>
@@ -938,21 +945,11 @@ const Dashboard = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
               <thead>
                 <tr style={{ backgroundColor: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-light)' }}>
-                  <th style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', minWidth: '180px' }}>
-                    JOB TITLE & COMPANY
-                  </th>
-                  <th style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', minWidth: '140px' }}>
-                    LOCATION & WORK MODE
-                  </th>
-                  <th style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', minWidth: '110px' }}>
-                    MATCH SCORE
-                  </th>
-                  <th style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', minWidth: '220px' }}>
-                    REASON ACTION REQUIRED
-                  </th>
-                  <th style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', textAlign: 'right', minWidth: '120px' }}>
-                    ACTION / COMPLETE
-                  </th>
+                  {ACTION_REQUIRED_COLUMNS.map((col) => (
+                    <th key={col.key} style={{ padding: '12px 18px', fontWeight: 700, color: 'var(--text-muted)', fontSize: '0.75rem', minWidth: col.minWidth, textAlign: col.align || 'left' }}>
+                      {col.label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>

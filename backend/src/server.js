@@ -24,6 +24,30 @@ connectDB().then(async () => {
   // Start daily recurring background scheduler
   backgroundScheduler = require('./workers/backgroundScheduler');
   backgroundScheduler.start();
+
+  // Auto-resume continuous non-stop runners for all connected users with naukriEnabled=true
+  try {
+    const JobPlatformConnection = require('./models/JobPlatformConnection');
+    const AutomationSettings = require('./models/AutomationSettings');
+    const naukriService = require('./services/providers/naukriService');
+
+    const connectedUsers = await JobPlatformConnection.find({
+      platformKey: 'naukri',
+      authorizationStatus: 'connected',
+    }).select('userId').lean();
+
+    for (const item of connectedUsers) {
+      const setting = await AutomationSettings.findOne({ userId: item.userId });
+      if (setting && setting.naukriEnabled) {
+        console.log(`[Server] Resuming continuous non-stop auto-apply runner for connected user: ${item.userId}`);
+        naukriService.startContinuousRunner(item.userId, { nonStop: true, maxJobsPerCycle: 10 }).catch((e) => {
+          console.warn('[Server] Error resuming continuous runner:', e.message);
+        });
+      }
+    }
+  } catch (resumeErr) {
+    console.warn('[Server] Error checking continuous runners on startup:', resumeErr.message);
+  }
 });
 
 const server = app.listen(PORT, () => {

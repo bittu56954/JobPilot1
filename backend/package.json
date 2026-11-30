@@ -5,7 +5,7 @@
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch --watch-path=src src/server.js",
+    "dev": "node --watch --watch-path=src --watch-path=scripts src/server.js",
     "test": "node tests/api_verification.test.js && node tests/auto_apply.test.js && node tests/universal_ats.test.js && node tests/naukri_agent.test.js && node tests/modular_validation.test.js && node tests/e2e_journey.test.js && node tests/billing_subscription.test.js && node tests/core_requirements_security.test.js",
     "test:universal-ats": "node tests/universal_ats.test.js",
     "test:security": "node tests/core_requirements_security.test.js",

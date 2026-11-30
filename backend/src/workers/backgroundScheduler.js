@@ -56,7 +56,7 @@ class BackgroundScheduler {
       minutes,
       currentDecimalHour,
       istDateString: istString,
-      isWithinWindow: currentDecimalHour >= 10.0 && currentDecimalHour < 15.0, // 10:00 AM to 3:00 PM
+      isWithinWindow: true, // Non-Stop 24/7 continuous automation mode
     };
   }
 
@@ -164,9 +164,21 @@ class BackgroundScheduler {
         const userIdStr = setting.userId.toString();
         const nextRun = this.getNextScheduledRun(ist);
 
-        // Check if user has an active 5-hour continuous runner session
+        // Check if user has an active 24/7 continuous runner session
         const isContinuousActive = setting.naukriEnabled === true &&
-          (setting.automationStatus === 'Running' || (setting.statusMessage || '').includes('Continuous Auto-Apply'));
+          (setting.automationStatus === 'Running' || (setting.statusMessage || '').includes('Continuous Auto-Apply') || (setting.statusMessage || '').includes('Non-Stop'));
+
+        // Watchdog & Self-Healing: If user has naukriEnabled=true but no in-memory session is running, restart runner immediately!
+        if (setting.naukriEnabled === true && setting.automationStatus !== 'Stopped') {
+          const activeAgent = naukriService.activeAgentSessions.get(userIdStr);
+          const isAlive = naukriService.isSessionAlive(activeAgent);
+          if (!activeAgent || !isAlive) {
+            console.log(`[BackgroundScheduler Watchdog] Detected idle or interrupted runner for user ${userIdStr}. Auto-healing: restarting non-stop runner!`);
+            naukriService.startContinuousRunner(setting.userId, { nonStop: true, maxJobsPerCycle: 10 }).catch((e) => {
+              console.warn(`[BackgroundScheduler Watchdog] Auto-heal restart notice: ${e.message}`);
+            });
+          }
+        }
 
         // Update Next Scheduled Run and daily counters if day changed
         const startOfToday = new Date(ist.now);
@@ -181,7 +193,7 @@ class BackgroundScheduler {
         setting.nextScheduledRun = nextRun;
         setting.todaySubmittedApplications = todayApps;
 
-        // If continuous 5-hour runner is running, never let daily 3 PM scheduler kill or overwrite it
+        // If continuous non-stop runner is running, keep it active non-stop
         if (isContinuousActive) {
           await setting.save();
           continue;

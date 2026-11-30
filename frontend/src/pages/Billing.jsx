@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { INVOICE_COLUMNS } from '../constants/tableColumns';
 import {
   CreditCard,
   Check,
@@ -362,11 +363,9 @@ const Billing = () => {
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.85rem' }}>
               <thead>
                 <tr>
-                  <th>Invoice ID</th>
-                  <th>Amount</th>
-                  <th>Status</th>
-                  <th>Date</th>
-                  <th>Receipt Link</th>
+                  {INVOICE_COLUMNS.map((col) => (
+                    <th key={col.key}>{col.label}</th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
