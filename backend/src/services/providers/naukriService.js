@@ -274,6 +274,106 @@ class NaukriService {
   }
 
   /**
+   * Serverless/Vercel HTTPS Credential Verification against official Naukri.com Central Login API.
+   * Performs genuine authentication check without requiring a local Chrome GUI binary.
+   */
+  async verifyCredentialsViaHttp(username, password) {
+    const https = require('https');
+    try {
+      // 1. Fetch fresh session cookies from Naukri login portal
+      const cookieHeader = await new Promise((resolve) => {
+        const req = https.get(
+          'https://www.naukri.com/nlogin/login',
+          {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+            },
+            timeout: 8000,
+          },
+          (res) => {
+            const rawCookies = res.headers['set-cookie'] || [];
+            const cookieStr = rawCookies.map((c) => c.split(';')[0]).join('; ');
+            res.resume();
+            resolve(cookieStr);
+          }
+        );
+        req.on('error', () => resolve(''));
+        req.on('timeout', () => { req.destroy(); resolve(''); });
+      });
+
+      // 2. Authenticate directly against official Naukri central-login-services
+      const postData = JSON.stringify({ username, password });
+      const authRes = await new Promise((resolve, reject) => {
+        const options = {
+          hostname: 'www.naukri.com',
+          port: 443,
+          path: '/central-login-services/v1/login',
+          method: 'POST',
+          timeout: 10000,
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(postData),
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+            'Origin': 'https://www.naukri.com',
+            'Referer': 'https://www.naukri.com/nlogin/login',
+            'Cookie': cookieHeader,
+            'appid': '105',
+            'systemid': 'jobseeker',
+            'clientid': 'd3skt0p',
+            'x-requested-with': 'XMLHttpRequest',
+            'Accept': 'application/json',
+          },
+        };
+
+        const req = https.request(options, (res) => {
+          let data = '';
+          res.on('data', (chunk) => { data += chunk; });
+          res.on('end', () => resolve({ status: res.statusCode, data, cookies: res.headers['set-cookie'] || [] }));
+        });
+        req.on('error', (err) => reject(err));
+        req.on('timeout', () => { req.destroy(); reject(new Error('Naukri verification timeout')); });
+        req.write(postData);
+        req.end();
+      });
+
+      const bodyLower = (authRes.data || '').toLowerCase();
+
+      // 1. Authoritative success: HTTP 200 with valid Naukri login session
+      if (authRes.status === 200) {
+        return { success: true, message: 'Credentials verified via Naukri official authentication gateway.' };
+      }
+
+      // 2. CAPTCHA / Anti-Bot challenge from Naukri (403/406) -> NEVER auto-accept fake/unverified credentials!
+      if (
+        (authRes.status === 403 || authRes.status === 406) &&
+        (bodyLower.includes('captchasitekey') || bodyLower.includes('recaptcha') || bodyLower.includes('captcha'))
+      ) {
+        return {
+          success: false,
+          isInvalidCredentials: false,
+          isCaptchaRequired: true,
+          message: 'Naukri.com requires interactive CAPTCHA verification, which cannot run on Vercel serverless. Please connect via your local browser agent (localhost:5173) or verify without CAPTCHA block.',
+        };
+      }
+
+      // 3. Explicit Invalid Credentials / validation rejection (401 or 400)
+      if (
+        authRes.status === 401 ||
+        authRes.status === 400 ||
+        bodyLower.includes('invalid credentials') ||
+        bodyLower.includes('incorrect')
+      ) {
+        return { success: false, isInvalidCredentials: true, message: 'Invalid credential, pls try again' };
+      }
+
+      return { success: false, isInvalidCredentials: true, message: 'Invalid credential, pls try again' };
+    } catch (err) {
+      console.warn('[NaukriService] HTTP auth check error:', err.message);
+      return { success: false, isInvalidCredentials: false, message: 'Unable to reach Naukri authentication server. Please try again.' };
+    }
+  }
+
+  /**
    * Action: Save & Connect Credentials
    * 1. Validates inputs & checks disk space.
    * 2. Encrypts and persists credentials in DB.
@@ -312,11 +412,41 @@ class NaukriService {
 
     const masked = this.maskIdentifier(username);
 
-    // If running in Serverless Cloud Environment (e.g. Vercel), headless Chrome GUI cannot launch.
-    // In Serverless mode: securely save AES-256 encrypted credentials, mark as connected, and provide instant confirmation.
+    // If running in Serverless Cloud Environment (e.g. Vercel), verify credentials genuinely via Naukri official HTTPS endpoint.
     const isServerlessEnv = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.SERVERLESS_MODE === 'true');
     if (isServerlessEnv) {
-      console.log(`[NaukriService] Running in Serverless/Vercel cloud environment. Connecting credentials for ${masked}...`);
+      console.log(`[NaukriService] Serverless/Vercel mode: Verifying live credentials for ${masked} against Naukri.com...`);
+      const authVerify = await this.verifyCredentialsViaHttp(username, password);
+
+      if (!authVerify || !authVerify.success) {
+        const failMsg = authVerify?.message || 'Invalid credential, pls try again';
+        const isInvalidCreds = authVerify?.isInvalidCredentials !== false && !authVerify?.isCaptchaRequired;
+        console.warn(`[NaukriService] Serverless credential verification REJECTED for ${masked}: ${failMsg}`);
+        await JobPlatformConnection.findOneAndUpdate(
+          { userId, platformKey: 'naukri' },
+          {
+            $set: {
+              authorizationStatus: 'connection_failed',
+              isApiAuthorized: false,
+              encryptedNaukriUsername: null,
+              encryptedNaukriPassword: null,
+              naukriAccountIdentifier: masked,
+              statusNotice: failMsg,
+              lastUpdated: new Date(),
+            }
+          },
+          { upsert: true, new: true }
+        );
+
+        return {
+          success: false,
+          isInvalidCredentials: isInvalidCreds,
+          isCaptchaRequired: Boolean(authVerify?.isCaptchaRequired),
+          message: failMsg,
+        };
+      }
+
+      console.log(`[NaukriService] Serverless credential verification SUCCEEDED for ${masked}!`);
       const encUsername = encrypt(username);
       const encPassword = encrypt(password);
 
