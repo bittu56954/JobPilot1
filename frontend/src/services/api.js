@@ -8,6 +8,20 @@ const api = axios.create({
   },
 });
 
+// Attach Bearer token automatically for cross-domain cloud deployments (e.g. Vercel -> Render/Railway)
+api.interceptors.request.use(
+  (config) => {
+    try {
+      const token = localStorage.getItem('jobpilot_auth_token');
+      if (token && !config.headers.Authorization) {
+        config.headers.Authorization = `Bearer ${token}`;
+      }
+    } catch (_) { }
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
+
 // Response interceptor for consistent error handling
 api.interceptors.response.use(
   (response) => response,

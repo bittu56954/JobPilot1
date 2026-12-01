@@ -15,6 +15,7 @@ export const AuthProvider = ({ children }) => {
       }
     } catch (err) {
       setUser(null);
+      try { localStorage.removeItem('jobpilot_auth_token'); } catch (_) { }
     } finally {
       setLoading(false);
     }
@@ -27,6 +28,9 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     const res = await api.post('/auth/login', { email, password });
     if (res.data.success) {
+      if (res.data.token) {
+        try { localStorage.setItem('jobpilot_auth_token', res.data.token); } catch (_) { }
+      }
       setUser(res.data.user);
       return res.data;
     }
@@ -35,6 +39,9 @@ export const AuthProvider = ({ children }) => {
   const register = async (name, email, password, headline) => {
     const res = await api.post('/auth/register', { name, email, password, headline });
     if (res.data.success) {
+      if (res.data.token) {
+        try { localStorage.setItem('jobpilot_auth_token', res.data.token); } catch (_) { }
+      }
       setUser(res.data.user);
       return res.data;
     }
@@ -44,6 +51,7 @@ export const AuthProvider = ({ children }) => {
     try {
       await api.post('/auth/logout');
     } finally {
+      try { localStorage.removeItem('jobpilot_auth_token'); } catch (_) { }
       setUser(null);
     }
   };

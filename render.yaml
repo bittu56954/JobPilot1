@@ -5,6 +5,7 @@ services:
     plan: free
     region: singapore
     dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
@@ -16,5 +17,7 @@ services:
         sync: false
       - key: JWT_SECRET
         sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
       - key: CLIENT_URL
-        value: https://jobpilot-ai-pearl.vercel.app
+        value: https://jobs-pilot-beryl.vercel.app

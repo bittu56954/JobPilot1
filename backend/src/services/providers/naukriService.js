@@ -479,12 +479,20 @@ class NaukriService {
 
     // If NaukriAgent is available, authenticate LIVE on Naukri.com to ensure credentials are valid
     if (NaukriAgent) {
+      // Automatically run headless on Linux/Docker cloud hosts without an X11 display; keep visible Chrome on local desktop
+      const isHeadlessContainer = Boolean(
+        process.env.RENDER ||
+        process.env.RAILWAY_ENVIRONMENT ||
+        process.env.FLY_APP_NAME ||
+        (process.platform === 'linux' && !process.env.DISPLAY)
+      );
+
       if (!agent || !sessionAlive) {
         agent = new NaukriAgent({
           userId: userIdStr,
           email: username,
           password: password,
-          headless: false, // Launch visible Chrome as required so user can see and complete OTP/captcha if needed
+          headless: isHeadlessContainer, // Visible on local desktop for OTP/CAPTCHA; headless in Linux Docker cloud
           userDataDir,
         });
       } else {
@@ -528,6 +536,9 @@ class NaukriService {
           const loginResult = await agent.login();
 
           if (!loginResult || !loginResult.success) {
+            const failNotice = (loginResult?.isCaptchaRequired || loginResult?.requiresHumanAction)
+              ? loginResult.message
+              : 'Invalid credential, pls try again';
             console.warn(`[NaukriService] Credential verification failed for ${masked}: ${loginResult?.message}`);
             await JobPlatformConnection.findOneAndUpdate(
               { userId, platformKey: 'naukri' },
@@ -537,7 +548,7 @@ class NaukriService {
                   isApiAuthorized: false,
                   encryptedNaukriUsername: null,
                   encryptedNaukriPassword: null,
-                  statusNotice: 'Invalid credential, pls try again',
+                  statusNotice: failNotice,
                   lastUpdated: new Date(),
                 }
               }

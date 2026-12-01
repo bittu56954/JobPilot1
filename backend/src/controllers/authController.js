@@ -17,11 +17,12 @@ const sendTokenResponse = async (user, statusCode, res, message, req = null) => 
   const token = generateToken(user._id);
 
   const expiresDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const isProd = process.env.NODE_ENV === 'production';
   const cookieOptions = {
     expires: expiresDate,
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
   };
 
   res.cookie('token', token, cookieOptions);
@@ -142,9 +143,12 @@ exports.login = async (req, res, next) => {
 
 // API-003: Logout user
 exports.logout = async (req, res) => {
+  const isProd = process.env.NODE_ENV === 'production';
   res.cookie('token', 'none', {
     expires: new Date(Date.now() + 5 * 1000),
     httpOnly: true,
+    secure: isProd,
+    sameSite: isProd ? 'none' : 'lax',
   });
 
   res.status(200).json({

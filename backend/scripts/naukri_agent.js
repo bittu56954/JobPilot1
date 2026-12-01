@@ -255,15 +255,19 @@ class NaukriAgent {
     try {
       let resolvedExecutable = this.executablePath || process.env.PUPPETEER_EXECUTABLE_PATH || '';
 
-      // Priority 1: Real Google Chrome installed on user system
+      // Priority 1: Real Google Chrome installed on user system (Windows or Linux Docker)
       const candidatePaths = [
         'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
         'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
         process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Google\\Chrome\\Application\\chrome.exe') : null,
+        '/usr/bin/google-chrome-stable',
+        '/usr/bin/google-chrome',
+        '/usr/bin/chromium',
+        '/usr/bin/chromium-browser',
       ].filter(Boolean);
 
       for (const candidate of candidatePaths) {
-        if (fs.existsSync(candidate)) {
+        if (!resolvedExecutable && fs.existsSync(candidate)) {
           resolvedExecutable = candidate;
           break;
         }
@@ -288,12 +292,13 @@ class NaukriAgent {
       const launchArgs = [
         '--no-sandbox',
         '--disable-setuid-sandbox',
+        '--disable-dev-shm-usage',
         '--no-first-run',
         '--no-default-browser-check',
         '--window-size=1280,850',
       ];
       if (this.headless) {
-        launchArgs.push('--window-position=-32000,-32000');
+        launchArgs.push('--disable-gpu', '--window-position=-32000,-32000');
       } else {
         launchArgs.push('--window-position=80,80');
       }
@@ -1028,7 +1033,16 @@ class NaukriAgent {
         // 2. Check intercepted central-login HTTP response for explicit 401/400 invalid credentials
         // NOTE: HTTP 406 with 'reCaptcha is required' is a CAPTCHA challenge (Case C), NOT an invalid credential!
         if (centralLoginResponseStatus === 406 || (centralLoginResponseBody && centralLoginResponseBody.includes('reCaptcha is required'))) {
-          console.warn('[NaukriAgent] ✋ Naukri requires CAPTCHA verification (HTTP 406 reCaptcha required). Visible Chrome remains open for user.');
+          console.warn('[NaukriAgent] ✋ Naukri requires CAPTCHA verification (HTTP 406 reCaptcha required).');
+          if (this.headless) {
+            try { this.page.off('response', loginResponseHandler); } catch (_) {}
+            return {
+              success: false,
+              requiresHumanAction: true,
+              isCaptchaRequired: true,
+              message: 'Naukri.com requested interactive CAPTCHA verification on login. Please verify your account on Naukri.com or via visible browser session.',
+            };
+          }
           lastDiagnosticReason = 'reCaptcha challenge active on Naukri. Please complete CAPTCHA in the opened Chrome window.';
         } else if (centralLoginResponseStatus === 401 || (centralLoginResponseStatus === 400 && centralLoginResponseBody?.includes('Invalid credentials'))) {
           console.warn('[NaukriAgent] ❌ Naukri central-login rejected credentials with HTTP', centralLoginResponseStatus);
