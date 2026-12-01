@@ -487,17 +487,38 @@ class NaukriService {
         (process.platform === 'linux' && !process.env.DISPLAY)
       );
 
+      const onChallengeDetected = async (challenge) => {
+        try {
+          await JobPlatformConnection.findOneAndUpdate(
+            { userId, platformKey: 'naukri' },
+            {
+              $set: {
+                authorizationStatus: 'challenge_required',
+                isApiAuthorized: false,
+                statusNotice: challenge?.reason || 'Naukri requested CAPTCHA/OTP verification. Please complete it below.',
+                lastUpdated: new Date(),
+              }
+            }
+          );
+        } catch (_) { }
+      };
+
       if (!agent || !sessionAlive) {
         agent = new NaukriAgent({
           userId: userIdStr,
           email: username,
           password: password,
           headless: isHeadlessContainer, // Visible on local desktop for OTP/CAPTCHA; headless in Linux Docker cloud
+          allowInteractiveChallengeInHeadless: true,
+          onChallengeDetected,
           userDataDir,
         });
       } else {
         agent.email = username;
         agent.password = password;
+        agent.stopRequested = false;
+        agent.allowInteractiveChallengeInHeadless = true;
+        agent.onChallengeDetected = onChallengeDetected;
       }
 
       this.activeAgentSessions.set(userIdStr, agent);
@@ -518,7 +539,9 @@ class NaukriService {
             encryptedNaukriUsername: encUsername,
             encryptedNaukriPassword: encPassword,
             naukriAccountIdentifier: masked,
-            statusNotice: 'Connecting to Naukri.com... Please complete CAPTCHA/OTP in the opened Chrome window if prompted.',
+            statusNotice: isHeadlessContainer
+              ? 'Connecting to Naukri.com... If CAPTCHA/OTP appears, it will display here shortly.'
+              : 'Connecting to Naukri.com... Please complete CAPTCHA/OTP in the opened Chrome window if prompted.',
             lastUpdated: new Date(),
           }
         },
@@ -536,6 +559,22 @@ class NaukriService {
           const loginResult = await agent.login();
 
           if (!loginResult || !loginResult.success) {
+            if (loginResult?.stopped) {
+              await JobPlatformConnection.findOneAndUpdate(
+                { userId, platformKey: 'naukri' },
+                {
+                  $set: {
+                    authorizationStatus: 'not_connected',
+                    isApiAuthorized: false,
+                    encryptedNaukriUsername: null,
+                    encryptedNaukriPassword: null,
+                    statusNotice: 'Connection cancelled by user.',
+                    lastUpdated: new Date(),
+                  }
+                }
+              );
+              return;
+            }
             const failNotice = (loginResult?.isCaptchaRequired || loginResult?.requiresHumanAction)
               ? loginResult.message
               : 'Invalid credential, pls try again';
@@ -1162,6 +1201,98 @@ class NaukriService {
       success: true,
       message: 'Naukri account disconnected successfully. Saved credentials purged and browser session closed.',
     };
+  }
+
+  /**
+   * Capture live viewport screenshot from user's active Naukri browser for interactive CAPTCHA/OTP completion.
+   */
+  async getChallengeScreen(userId) {
+    const userIdStr = String(userId);
+    const agent = this.activeAgentSessions.get(userIdStr);
+    if (!agent || !this.isSessionAlive(agent)) {
+      return { success: false, message: 'No active browser session found.' };
+    }
+
+    try {
+      const pages = agent.browser ? await agent.browser.pages() : [];
+      const targetPage = agent.page && !agent.page.isClosed() ? agent.page : pages[pages.length - 1];
+      if (!targetPage || targetPage.isClosed()) {
+        return { success: false, message: 'Browser page is currently unavailable.' };
+      }
+
+      const base64Img = await targetPage.screenshot({ type: 'jpeg', quality: 75, encoding: 'base64' });
+      const viewport = targetPage.viewport() || { width: 1280, height: 850 };
+
+      return {
+        success: true,
+        image: `data:image/jpeg;base64,${base64Img}`,
+        width: viewport.width || 1280,
+        height: viewport.height || 850,
+        challenge: agent.activeChallenge || { active: false },
+      };
+    } catch (err) {
+      return { success: false, message: `Unable to capture browser screen: ${err.message}` };
+    }
+  }
+
+  /**
+   * Relay real user click / keystroke / OTP input directly to their isolated Naukri browser session.
+   */
+  async sendChallengeAction(userId, { type, x, y, text, key }) {
+    const userIdStr = String(userId);
+    const agent = this.activeAgentSessions.get(userIdStr);
+    if (!agent || !this.isSessionAlive(agent)) {
+      return { success: false, message: 'No active browser session found.' };
+    }
+
+    try {
+      const pages = agent.browser ? await agent.browser.pages() : [];
+      const targetPage = agent.page && !agent.page.isClosed() ? agent.page : pages[pages.length - 1];
+      if (!targetPage || targetPage.isClosed()) {
+        return { success: false, message: 'Browser page is unavailable.' };
+      }
+
+      if (type === 'click' && typeof x === 'number' && typeof y === 'number') {
+        await targetPage.mouse.click(Math.round(x), Math.round(y));
+      } else if (type === 'type' && text !== undefined && text !== null) {
+        await targetPage.keyboard.type(String(text), { delay: 40 });
+      } else if (type === 'key' && key) {
+        await targetPage.keyboard.press(String(key));
+      }
+
+      await new Promise((r) => setTimeout(r, 450));
+      return await this.getChallengeScreen(userId);
+    } catch (err) {
+      return { success: false, message: `Action error: ${err.message}` };
+    }
+  }
+
+  /**
+   * Cancel an in-progress connection/CAPTCHA check cleanly.
+   */
+  async cancelPendingConnect(userId) {
+    const userIdStr = String(userId);
+    const agent = this.activeAgentSessions.get(userIdStr);
+    if (agent) {
+      agent.stopRequested = true;
+      agent.activeChallenge = { active: false };
+    }
+
+    await JobPlatformConnection.findOneAndUpdate(
+      { userId, platformKey: 'naukri', authorizationStatus: { $in: ['connecting', 'challenge_required'] } },
+      {
+        $set: {
+          authorizationStatus: 'not_connected',
+          isApiAuthorized: false,
+          encryptedNaukriUsername: null,
+          encryptedNaukriPassword: null,
+          statusNotice: 'Connection cancelled by user.',
+          lastUpdated: new Date(),
+        }
+      }
+    );
+
+    return { success: true, message: 'Pending connection cancelled.' };
   }
 
   /**

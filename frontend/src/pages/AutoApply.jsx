@@ -60,6 +60,11 @@ const AutoApply = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [savingNaukriCred, setSavingNaukriCred] = useState(false);
   const [naukriCredError, setNaukriCredError] = useState(null);
+  const [naukriChallengeActive, setNaukriChallengeActive] = useState(false);
+  const [challengeImage, setChallengeImage] = useState(null);
+  const [challengeSize, setChallengeSize] = useState({ width: 1280, height: 850 });
+  const [challengeOtpInput, setChallengeOtpInput] = useState('');
+  const [sendingChallengeAction, setSendingChallengeAction] = useState(false);
   const [togglingNaukri, setTogglingNaukri] = useState(false);
 
   const fetchSettings = async () => {
@@ -113,17 +118,27 @@ const AutoApply = () => {
           setNaukriAgentStatus(newStatus);
 
           // If currently waiting for modal verification to complete:
-          if (savingNaukriCred) {
+          if (savingNaukriCred || showNaukriCredModal) {
             if (newStatus.authorizationStatus === 'connected' || newStatus.isConnected) {
-              setSavingNaukriCred(false);
-              setShowNaukriCredModal(false);
+              if (savingNaukriCred || naukriChallengeActive) {
+                setSavingNaukriCred(false);
+                setNaukriChallengeActive(false);
+                setChallengeImage(null);
+                setChallengeOtpInput('');
+                setShowNaukriCredModal(false);
+                setNaukriCredError(null);
+                setNaukriUsername('');
+                setNaukriPassword('');
+                addToast('Naukri Account Connected Successfully', 'success');
+                fetchSettings();
+              }
+            } else if (newStatus.authorizationStatus === 'challenge_required') {
+              setNaukriChallengeActive(true);
               setNaukriCredError(null);
-              setNaukriUsername('');
-              setNaukriPassword('');
-              addToast('Naukri Account Connected Successfully', 'success');
-              fetchSettings();
-            } else if (newStatus.authorizationStatus === 'connection_failed') {
+            } else if (newStatus.authorizationStatus === 'connection_failed' && savingNaukriCred) {
               setSavingNaukriCred(false);
+              setNaukriChallengeActive(false);
+              setChallengeImage(null);
               const errMsg = newStatus.statusNotice || 'Invalid credential, pls try again';
               setNaukriCredError(errMsg);
               addToast(errMsg, 'error');
@@ -136,10 +151,35 @@ const AutoApply = () => {
           }
         }
       } catch (_) { }
-    }, 2500);
+    }, 2000);
 
     return () => clearInterval(interval);
-  }, [savingNaukriCred, naukriAgentStatus?.isConnected]);
+  }, [savingNaukriCred, showNaukriCredModal, naukriChallengeActive, naukriAgentStatus?.isConnected]);
+
+  // Live Browser Viewport Relay when CAPTCHA / OTP challenge is active in cloud headless session
+  useEffect(() => {
+    if (!showNaukriCredModal || !naukriChallengeActive) return;
+
+    let cancelled = false;
+    const fetchFrame = async () => {
+      try {
+        const res = await api.get('/naukri/challenge-screen');
+        if (!cancelled && res.data?.success && res.data.image) {
+          setChallengeImage(res.data.image);
+          if (res.data.width && res.data.height) {
+            setChallengeSize({ width: res.data.width, height: res.data.height });
+          }
+        }
+      } catch (_) { }
+    };
+
+    fetchFrame();
+    const frameInterval = setInterval(fetchFrame, 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(frameInterval);
+    };
+  }, [showNaukriCredModal, naukriChallengeActive]);
 
   const handleToggleMaster = async () => {
     if (!settings) return;
@@ -239,6 +279,56 @@ const AutoApply = () => {
     }
   };
 
+  const handleCancelNaukriModal = async () => {
+    if (savingNaukriCred || naukriChallengeActive) {
+      try {
+        await api.post('/naukri/cancel-connect');
+      } catch (_) { }
+    }
+    setSavingNaukriCred(false);
+    setNaukriChallengeActive(false);
+    setChallengeImage(null);
+    setChallengeOtpInput('');
+    setShowNaukriCredModal(false);
+  };
+
+  const handleChallengeViewportClick = async (e) => {
+    if (sendingChallengeAction || !challengeImage) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const scaleX = challengeSize.width / rect.width;
+    const scaleY = challengeSize.height / rect.height;
+    const x = Math.round((e.clientX - rect.left) * scaleX);
+    const y = Math.round((e.clientY - rect.top) * scaleY);
+
+    setSendingChallengeAction(true);
+    try {
+      const res = await api.post('/naukri/challenge-action', { type: 'click', x, y });
+      if (res.data?.success && res.data.image) {
+        setChallengeImage(res.data.image);
+      }
+    } catch (_) {
+    } finally {
+      setSendingChallengeAction(false);
+    }
+  };
+
+  const handleChallengeSendText = async () => {
+    if (!challengeOtpInput.trim() || sendingChallengeAction) return;
+    setSendingChallengeAction(true);
+    try {
+      const res = await api.post('/naukri/challenge-action', { type: 'type', text: challengeOtpInput.trim() });
+      setChallengeOtpInput('');
+      if (res.data?.success && res.data.image) {
+        setChallengeImage(res.data.image);
+      }
+    } catch (_) {
+    } finally {
+      setSendingChallengeAction(false);
+    }
+  };
+
   const handleSaveNaukriCredentials = async (e) => {
     e.preventDefault();
     if (savingNaukriCred) return; // Prevent duplicate clicks
@@ -249,6 +339,8 @@ const AutoApply = () => {
     }
 
     setNaukriCredError(null);
+    setNaukriChallengeActive(false);
+    setChallengeImage(null);
     setSavingNaukriCred(true);
     addToast('Connecting to Naukri.com... Please complete CAPTCHA/OTP in Chrome if prompted.', 'info');
 
@@ -983,11 +1075,11 @@ const AutoApply = () => {
       {showNaukriCredModal && (
         <div
           className="modal-overlay"
-          onClick={() => setShowNaukriCredModal(false)}
+          onClick={handleCancelNaukriModal}
         >
           <div
             className="card"
-            style={{ width: '100%', maxWidth: '480px', maxHeight: '90vh', overflowY: 'auto' }}
+            style={{ width: '100%', maxWidth: naukriChallengeActive ? '740px' : '480px', maxHeight: '92vh', overflowY: 'auto', transition: 'max-width 0.2s ease' }}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="card-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -998,7 +1090,7 @@ const AutoApply = () => {
                 </div>
               </div>
               <button
-                onClick={() => setShowNaukriCredModal(false)}
+                onClick={handleCancelNaukriModal}
                 className="btn btn-secondary btn-sm"
                 style={{ padding: '4px 8px' }}
                 aria-label="Close dialog"
@@ -1088,6 +1180,65 @@ const AutoApply = () => {
                 </div>
               </div>
 
+              {naukriChallengeActive && (
+                <div
+                  style={{
+                    backgroundColor: 'rgba(245, 158, 11, 0.08)',
+                    border: '1px solid rgba(245, 158, 11, 0.45)',
+                    borderRadius: '8px',
+                    padding: '12px',
+                    marginBottom: '14px',
+                  }}
+                >
+                  <div style={{ fontWeight: 600, fontSize: '0.86rem', color: '#f59e0b', marginBottom: '6px' }}>
+                    Naukri Verification Required — Click directly on the CAPTCHA / browser screen below:
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', marginBottom: '8px' }}>
+                    {naukriAgentStatus?.statusNotice || 'Please complete the CAPTCHA or OTP shown on Naukri.com to finish connecting.'}
+                  </div>
+                  {challengeImage ? (
+                    <div>
+                      <div style={{ position: 'relative', borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--border-color)', background: '#fff' }}>
+                        <img
+                          src={challengeImage}
+                          alt="Live Naukri Verification Screen"
+                          onClick={handleChallengeViewportClick}
+                          style={{ width: '100%', height: 'auto', display: 'block', cursor: sendingChallengeAction ? 'wait' : 'pointer', userSelect: 'none' }}
+                        />
+                      </div>
+                      <div style={{ display: 'flex', gap: '8px', marginTop: '8px', alignItems: 'center' }}>
+                        <input
+                          type="text"
+                          className="input-field"
+                          value={challengeOtpInput}
+                          onChange={(e) => setChallengeOtpInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleChallengeSendText();
+                            }
+                          }}
+                          placeholder="If OTP/text input is focused, type here..."
+                          style={{ flex: 1, fontSize: '0.82rem', padding: '6px 10px' }}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleChallengeSendText}
+                          disabled={sendingChallengeAction || !challengeOtpInput.trim()}
+                          className="btn btn-secondary btn-sm"
+                        >
+                          Send Text
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ padding: '24px', textAlign: 'center', fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+                      Loading live Naukri verification view...
+                    </div>
+                  )}
+                </div>
+              )}
+
               {naukriCredError && (
                 <div
                   style={{
@@ -1120,9 +1271,8 @@ const AutoApply = () => {
                 <div style={{ display: 'flex', gap: '8px' }}>
                   <button
                     type="button"
-                    onClick={() => setShowNaukriCredModal(false)}
+                    onClick={handleCancelNaukriModal}
                     className="btn btn-secondary btn-sm"
-                    disabled={savingNaukriCred}
                   >
                     Cancel
                   </button>

@@ -88,6 +88,9 @@ class NaukriAgent {
     const rawUserDataDir = options.userDataDir || path.join(__dirname, `../scratch/${profileFolder}`);
     this.userDataDir = resolveUsableProfileDir(rawUserDataDir);
     this.stopRequested = false;
+    this.allowInteractiveChallengeInHeadless = Boolean(options.allowInteractiveChallengeInHeadless);
+    this.onChallengeDetected = typeof options.onChallengeDetected === 'function' ? options.onChallengeDetected : null;
+    this.activeChallenge = { active: false };
     this.browser = null;
     this.page = null;
     this.instanceId = `agent_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
@@ -328,7 +331,11 @@ class NaukriAgent {
       const pages = await this.browser.pages();
       this.page = pages.length > 0 ? pages[0] : await this.browser.newPage();
 
-      if (!this.headless) {
+      if (this.headless) {
+        try {
+          await this.page.setViewport({ width: 1280, height: 850 });
+        } catch (_) {}
+      } else {
         try {
           await this.page.bringToFront();
         } catch (_) {}
@@ -997,15 +1004,17 @@ class NaukriAgent {
     await this.sleep(3000, 4000);
 
     // Wait for user or platform to complete authentication (e.g. OTP, Captcha, Google OAuth, Session cookie)
-    const maxWaitTime = this.headless ? 30000 : 300000;
+    const maxWaitTime = (!this.headless || this.allowInteractiveChallengeInHeadless) ? 180000 : 30000;
     console.log(`[NaukriAgent] Waiting for successful authentication (up to ${maxWaitTime / 1000}s)...`);
     const startTime = Date.now();
     let lastLoggedNotice = 0;
     let lastDiagnosticReason = 'Awaiting user input or login completion';
+    let notifiedChallenge = false;
 
     while (Date.now() - startTime < maxWaitTime) {
       if (this.stopRequested) {
         console.log('[NaukriAgent] Stop requested during login loop. Halting.');
+        this.activeChallenge = { active: false };
         return { success: false, stopped: true, message: 'Login process halted by user.' };
       }
 
@@ -1020,6 +1029,7 @@ class NaukriAgent {
         const authCheck = await this.checkAuthIndicators(p);
         if (authCheck.isAuthenticated) {
           this.page = p; // Bind active page to the authenticated page
+          this.activeChallenge = { active: false };
           console.log(`[NaukriAgent] ✓ Successfully logged in to Naukri.com! (${authCheck.reason})`);
           if (typeof this.onStatusUpdate === 'function') {
             this.onStatusUpdate('Authentication verified successfully! Active session established.');
@@ -1034,7 +1044,7 @@ class NaukriAgent {
         // NOTE: HTTP 406 with 'reCaptcha is required' is a CAPTCHA challenge (Case C), NOT an invalid credential!
         if (centralLoginResponseStatus === 406 || (centralLoginResponseBody && centralLoginResponseBody.includes('reCaptcha is required'))) {
           console.warn('[NaukriAgent] ✋ Naukri requires CAPTCHA verification (HTTP 406 reCaptcha required).');
-          if (this.headless) {
+          if (this.headless && !this.allowInteractiveChallengeInHeadless) {
             try { this.page.off('response', loginResponseHandler); } catch (_) {}
             return {
               success: false,
@@ -1043,9 +1053,22 @@ class NaukriAgent {
               message: 'Naukri.com requested interactive CAPTCHA verification on login. Please verify your account on Naukri.com or via visible browser session.',
             };
           }
-          lastDiagnosticReason = 'reCaptcha challenge active on Naukri. Please complete CAPTCHA in the opened Chrome window.';
+          this.activeChallenge = {
+            active: true,
+            type: 'CAPTCHA',
+            reason: 'Naukri requested CAPTCHA verification. Please solve the CAPTCHA in the live view below.',
+          };
+          if (!notifiedChallenge && this.onChallengeDetected) {
+            notifiedChallenge = true;
+            try { await this.onChallengeDetected(this.activeChallenge); } catch (_) {}
+          }
+          // Reset intercepted status so the next submit after solving CAPTCHA is evaluated cleanly
+          centralLoginResponseStatus = null;
+          centralLoginResponseBody = null;
+          lastDiagnosticReason = 'reCaptcha challenge active on Naukri. Waiting for user completion.';
         } else if (centralLoginResponseStatus === 401 || (centralLoginResponseStatus === 400 && centralLoginResponseBody?.includes('Invalid credentials'))) {
           console.warn('[NaukriAgent] ❌ Naukri central-login rejected credentials with HTTP', centralLoginResponseStatus);
+          this.activeChallenge = { active: false };
           try { this.page.off('response', loginResponseHandler); } catch (_) {}
           return {
             success: false,
@@ -1059,9 +1082,9 @@ class NaukriAgent {
         if (postSubmitChallenge.detected) {
           console.warn(`[NaukriAgent] ✋ Human verification barrier active: ${postSubmitChallenge.reason}`);
           if (typeof this.onStatusUpdate === 'function') {
-            this.onStatusUpdate(`OTP/Verification required: Please enter OTP in the opened Chrome window.`);
+            this.onStatusUpdate(`OTP/Verification required: Please complete verification in the browser window.`);
           }
-          if (this.headless) {
+          if (this.headless && !this.allowInteractiveChallengeInHeadless) {
             const isOtp = postSubmitChallenge.type === 'OTP/MFA' || /otp|verification/i.test(postSubmitChallenge.reason);
             try { this.page.off('response', loginResponseHandler); } catch (_) {}
             return {
@@ -1072,7 +1095,15 @@ class NaukriAgent {
               message: postSubmitChallenge.reason,
             };
           }
-          // In visible mode, don't reject: let user enter OTP in the opened Chrome window!
+          this.activeChallenge = {
+            active: true,
+            type: postSubmitChallenge.type || 'Verification',
+            reason: postSubmitChallenge.reason || 'Please complete CAPTCHA/OTP verification below.',
+          };
+          if (!notifiedChallenge && this.onChallengeDetected) {
+            notifiedChallenge = true;
+            try { await this.onChallengeDetected(this.activeChallenge); } catch (_) {}
+          }
           lastDiagnosticReason = postSubmitChallenge.reason;
         }
 
@@ -1081,6 +1112,7 @@ class NaukriAgent {
           const credError = await this.detectLoginCredentialsError(p);
           if (credError.isInvalid) {
             console.warn('[NaukriAgent] ❌ Invalid login credentials detected on Naukri login form:', credError.rawText || '');
+            this.activeChallenge = { active: false };
             try { this.page.off('response', loginResponseHandler); } catch (_) {}
             return {
               success: false,
