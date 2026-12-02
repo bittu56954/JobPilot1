@@ -220,16 +220,18 @@ class NaukriAgent {
       await this.page.keyboard.sendCharacter(char);
       await new Promise((r) => setTimeout(r, Math.floor(Math.random() * maxDelay) + minDelay));
     }
-    // Also trigger React synthetic input event to ensure form state updates reliably
+    // Also trigger React synthetic input event and verify exact value matches
     try {
       await this.page.evaluate((sel, val) => {
         const el = document.querySelector(sel);
         if (el) {
-          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-          if (setter) {
-            setter.call(el, val);
-          } else {
-            el.value = val;
+          if (el.value !== val) {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+            if (setter) {
+              setter.call(el, val);
+            } else {
+              el.value = val;
+            }
           }
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -336,11 +338,11 @@ class NaukriAgent {
       if (this.headless) {
         try {
           await this.page.setViewport({ width: 1280, height: 850 });
-        } catch (_) {}
+        } catch (_) { }
       } else {
         try {
           await this.page.bringToFront();
-        } catch (_) {}
+        } catch (_) { }
       }
 
       this.setupPageDiagnostics(this.page);
@@ -940,10 +942,10 @@ class NaukriAgent {
           centralLoginResponseStatus = res.status();
           try {
             centralLoginResponseBody = await res.text();
-          } catch (_) {}
+          } catch (_) { }
           console.log(`[NaukriAgent] Intercepted central-login response: HTTP ${centralLoginResponseStatus}`);
         }
-      } catch (_) {}
+      } catch (_) { }
     };
     this.page.on('response', loginResponseHandler);
 
@@ -1057,7 +1059,7 @@ class NaukriAgent {
           console.warn('[NaukriAgent] ✋ Naukri requires CAPTCHA verification (HTTP 406 reCaptcha required).');
           sawChallenge = true;
           if (this.headless && !this.allowInteractiveChallengeInHeadless) {
-            try { this.page.off('response', loginResponseHandler); } catch (_) {}
+            try { this.page.off('response', loginResponseHandler); } catch (_) { }
             return {
               success: false,
               requiresHumanAction: true,
@@ -1072,7 +1074,7 @@ class NaukriAgent {
           };
           if (!notifiedChallenge && this.onChallengeDetected) {
             notifiedChallenge = true;
-            try { await this.onChallengeDetected(this.activeChallenge); } catch (_) {}
+            try { await this.onChallengeDetected(this.activeChallenge); } catch (_) { }
           }
           // Reset intercepted status so the next submit after solving CAPTCHA is evaluated cleanly
           centralLoginResponseStatus = null;
@@ -1081,7 +1083,7 @@ class NaukriAgent {
         } else if (centralLoginResponseStatus === 401 || (centralLoginResponseStatus === 400 && centralLoginResponseBody?.includes('Invalid credentials'))) {
           console.warn('[NaukriAgent] ❌ Naukri central-login rejected credentials with HTTP', centralLoginResponseStatus);
           this.activeChallenge = { active: false };
-          try { this.page.off('response', loginResponseHandler); } catch (_) {}
+          try { this.page.off('response', loginResponseHandler); } catch (_) { }
           return {
             success: false,
             isInvalidCredentials: true,
@@ -1099,7 +1101,7 @@ class NaukriAgent {
           }
           if (this.headless && !this.allowInteractiveChallengeInHeadless) {
             const isOtp = postSubmitChallenge.type === 'OTP/MFA' || /otp|verification/i.test(postSubmitChallenge.reason);
-            try { this.page.off('response', loginResponseHandler); } catch (_) {}
+            try { this.page.off('response', loginResponseHandler); } catch (_) { }
             return {
               success: false,
               requiresHumanAction: true,
@@ -1115,7 +1117,7 @@ class NaukriAgent {
           };
           if (!notifiedChallenge && this.onChallengeDetected) {
             notifiedChallenge = true;
-            try { await this.onChallengeDetected(this.activeChallenge); } catch (_) {}
+            try { await this.onChallengeDetected(this.activeChallenge); } catch (_) { }
           }
           lastDiagnosticReason = postSubmitChallenge.reason;
         }
@@ -1126,7 +1128,7 @@ class NaukriAgent {
           if (credError.isInvalid) {
             console.warn('[NaukriAgent] ❌ Invalid login credentials detected on Naukri login form:', credError.rawText || '');
             this.activeChallenge = { active: false };
-            try { this.page.off('response', loginResponseHandler); } catch (_) {}
+            try { this.page.off('response', loginResponseHandler); } catch (_) { }
             return {
               success: false,
               isInvalidCredentials: true,
@@ -1182,7 +1184,7 @@ class NaukriAgent {
       if (this.page) {
         this.page.off('response', loginResponseHandler);
       }
-    } catch (_) {}
+    } catch (_) { }
 
     this.activeChallenge = { active: false };
 
