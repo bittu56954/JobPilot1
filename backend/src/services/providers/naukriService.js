@@ -606,6 +606,8 @@ class NaukriService {
               ? loginResult.message
               : 'Invalid credential, pls try again';
             console.warn(`[NaukriService] Credential verification failed for ${masked}: ${loginResult?.message}`);
+            try { await agent.close(); } catch (_) {}
+            this.activeAgentSessions.delete(userIdStr);
             await JobPlatformConnection.findOneAndUpdate(
               { userId, platformKey: 'naukri' },
               {
@@ -649,6 +651,8 @@ class NaukriService {
           });
         } catch (loginErr) {
           console.warn(`[NaukriService] Live login exception for ${masked}:`, loginErr.message);
+          try { await agent.close(); } catch (_) {}
+          this.activeAgentSessions.delete(userIdStr);
           await JobPlatformConnection.findOneAndUpdate(
             { userId, platformKey: 'naukri' },
             {
