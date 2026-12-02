@@ -234,15 +234,23 @@ class NaukriService {
 
     const hasStoredCredentials = Boolean(conn && conn.encryptedNaukriUsername && conn.encryptedNaukriPassword);
     const isConnected = Boolean(hasStoredCredentials && (conn.authorizationStatus === 'connected' || conn.authorizationStatus === 'authorized'));
+    const isChallengeActive = Boolean(sessionAlive && activeAgent?.activeChallenge?.active);
+    const effectiveAuthStatus = isChallengeActive
+      ? 'challenge_required'
+      : (conn?.authorizationStatus || 'not_connected');
 
     return {
       success: true,
       hasStoredCredentials,
       isConnected,
+      isChallengeActive,
+      challengeType: activeAgent?.activeChallenge?.type || '',
       hasActiveBrowserSession: sessionAlive,
       accountIdentifier: conn?.naukriAccountIdentifier || '',
-      authorizationStatus: conn?.authorizationStatus || 'not_connected',
-      statusNotice: conn?.statusNotice || '',
+      authorizationStatus: effectiveAuthStatus,
+      statusNotice: isChallengeActive
+        ? (activeAgent.activeChallenge.reason || conn?.statusNotice || 'CAPTCHA verification required.')
+        : (conn?.statusNotice || ''),
       naukriEnabled: Boolean(settings?.naukriEnabled),
       naukriScheduleEnabled: false, // Explicitly false: background schedulers disabled
       searchKeywords: settings?.naukriSearchKeywords || 'React Developer',
@@ -488,6 +496,7 @@ class NaukriService {
       );
 
       const onChallengeDetected = async (challenge) => {
+        console.log(`[NaukriService] Challenge detected for ${masked}:`, challenge?.type, challenge?.reason);
         try {
           await JobPlatformConnection.findOneAndUpdate(
             { userId, platformKey: 'naukri' },
@@ -496,6 +505,22 @@ class NaukriService {
                 authorizationStatus: 'challenge_required',
                 isApiAuthorized: false,
                 statusNotice: challenge?.reason || 'Naukri requested CAPTCHA/OTP verification. Please complete it below.',
+                lastUpdated: new Date(),
+              }
+            }
+          );
+        } catch (chErr) {
+          console.warn('[NaukriService] Challenge DB update notice:', chErr.message);
+        }
+      };
+
+      const onStatusUpdate = async (statusMsg) => {
+        try {
+          await JobPlatformConnection.findOneAndUpdate(
+            { userId, platformKey: 'naukri', authorizationStatus: { $in: ['connecting', 'challenge_required'] } },
+            {
+              $set: {
+                statusNotice: statusMsg,
                 lastUpdated: new Date(),
               }
             }
@@ -511,6 +536,7 @@ class NaukriService {
           headless: isHeadlessContainer, // Visible on local desktop for OTP/CAPTCHA; headless in Linux Docker cloud
           allowInteractiveChallengeInHeadless: true,
           onChallengeDetected,
+          onStatusUpdate,
           userDataDir,
         });
       } else {
@@ -519,6 +545,7 @@ class NaukriService {
         agent.stopRequested = false;
         agent.allowInteractiveChallengeInHeadless = true;
         agent.onChallengeDetected = onChallengeDetected;
+        agent.onStatusUpdate = onStatusUpdate;
       }
 
       this.activeAgentSessions.set(userIdStr, agent);

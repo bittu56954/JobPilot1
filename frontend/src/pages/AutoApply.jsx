@@ -132,7 +132,7 @@ const AutoApply = () => {
                 addToast('Naukri Account Connected Successfully', 'success');
                 fetchSettings();
               }
-            } else if (newStatus.authorizationStatus === 'challenge_required') {
+            } else if (newStatus.authorizationStatus === 'challenge_required' || newStatus.isChallengeActive) {
               setNaukriChallengeActive(true);
               setNaukriCredError(null);
             } else if (newStatus.authorizationStatus === 'connection_failed' && savingNaukriCred) {
@@ -151,7 +151,7 @@ const AutoApply = () => {
           }
         }
       } catch (_) { }
-    }, 2000);
+    }, savingNaukriCred ? 1200 : 2500);
 
     return () => clearInterval(interval);
   }, [savingNaukriCred, showNaukriCredModal, naukriChallengeActive, naukriAgentStatus?.isConnected]);
@@ -1236,6 +1236,24 @@ const AutoApply = () => {
                       Loading live Naukri verification view...
                     </div>
                   )}
+                </div>
+              )}
+
+              {savingNaukriCred && !naukriChallengeActive && (
+                <div
+                  style={{
+                    backgroundColor: 'rgba(59, 130, 246, 0.08)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
+                    borderRadius: '6px',
+                    padding: '10px 12px',
+                    marginBottom: '14px',
+                    fontSize: '0.82rem',
+                    color: 'var(--text-secondary)',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  <div style={{ fontWeight: 600, color: 'var(--primary)', marginBottom: '2px' }}>Live Verification Status:</div>
+                  {naukriAgentStatus?.statusNotice || 'Opening Naukri.com login portal & verifying your credentials...'}
                 </div>
               )}
 

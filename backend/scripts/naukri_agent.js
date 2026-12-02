@@ -214,9 +214,11 @@ class NaukriAgent {
     await this.page.waitForSelector(selector, { visible: true });
     await this.page.click(selector, { clickCount: 3 });
     await this.page.keyboard.press('Backspace');
+    const maxDelay = this.headless ? 18 : 40;
+    const minDelay = this.headless ? 8 : 15;
     for (const char of text) {
       await this.page.keyboard.sendCharacter(char);
-      await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 40) + 15));
+      await new Promise((r) => setTimeout(r, Math.floor(Math.random() * maxDelay) + minDelay));
     }
     // Also trigger React synthetic input event to ensure form state updates reliably
     try {
@@ -717,7 +719,15 @@ class NaukriAgent {
       return await targetPage.evaluate(() => {
         const pageText = (document.body ? document.body.innerText : '').toLowerCase();
 
-        // Check for visible CAPTCHA elements with valid dimension
+        // Check for visible CAPTCHA elements or Naukri custom NiCaptcha image grid
+        if (pageText.includes('select all images that contain') || pageText.includes('select all squares with')) {
+          return {
+            detected: true,
+            type: 'CAPTCHA',
+            reason: 'Naukri image CAPTCHA challenge detected. Please select the matching images and click VERIFY below.',
+          };
+        }
+
         const captchaElements = document.querySelector(
           'iframe[src*="recaptcha"], iframe[src*="captcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], iframe[src*="cloudflare"], .g-recaptcha, .h-captcha, .cf-turnstile'
         );
@@ -904,11 +914,11 @@ class NaukriAgent {
       } catch (_) { }
     }
 
-    // Wait up to 10 seconds for login form inputs to be ready
+    // Wait up to 12 seconds for login form inputs to be ready
     try {
       await this.page.waitForSelector(
-        'input#usernameField, input[placeholder*="Email" i], input[type="email"], input[type="text"]',
-        { visible: true, timeout: 10000 }
+        'input#usernameField, input[placeholder*="Email" i], input[type="email"]',
+        { visible: true, timeout: 12000 }
       );
     } catch (e) {
       console.warn('[NaukriAgent] Selector wait notice:', e.message);
@@ -916,7 +926,7 @@ class NaukriAgent {
 
     await this.logNavigationDiagnostics('Login Page (/nlogin/login)', loginResp, this.page);
 
-    await this.sleep(2000, 3000);
+    await this.sleep(this.headless ? 400 : 1200, this.headless ? 700 : 2000);
 
     // Dynamic login field inspection & robust multi-attribute resolution
     const resolvedFields = await this.resolveLoginFields(this.page);
@@ -1000,8 +1010,8 @@ class NaukriAgent {
       console.log('[NaukriAgent] Please log in manually in the opened browser window.');
     }
 
-    // Wait 3 seconds after submit to give Naukri server time to respond or redirect
-    await this.sleep(3000, 4000);
+    // Wait 2 seconds after submit to give Naukri server time to respond or redirect
+    await this.sleep(1800, 2500);
 
     // Wait for user or platform to complete authentication (e.g. OTP, Captcha, Google OAuth, Session cookie)
     const maxWaitTime = (!this.headless || this.allowInteractiveChallengeInHeadless) ? 180000 : 30000;
@@ -1010,6 +1020,7 @@ class NaukriAgent {
     let lastLoggedNotice = 0;
     let lastDiagnosticReason = 'Awaiting user input or login completion';
     let notifiedChallenge = false;
+    let sawChallenge = false;
 
     while (Date.now() - startTime < maxWaitTime) {
       if (this.stopRequested) {
@@ -1044,6 +1055,7 @@ class NaukriAgent {
         // NOTE: HTTP 406 with 'reCaptcha is required' is a CAPTCHA challenge (Case C), NOT an invalid credential!
         if (centralLoginResponseStatus === 406 || (centralLoginResponseBody && centralLoginResponseBody.includes('reCaptcha is required'))) {
           console.warn('[NaukriAgent] ✋ Naukri requires CAPTCHA verification (HTTP 406 reCaptcha required).');
+          sawChallenge = true;
           if (this.headless && !this.allowInteractiveChallengeInHeadless) {
             try { this.page.off('response', loginResponseHandler); } catch (_) {}
             return {
@@ -1081,6 +1093,7 @@ class NaukriAgent {
         const postSubmitChallenge = await this.detectHumanVerification(p);
         if (postSubmitChallenge.detected) {
           console.warn(`[NaukriAgent] ✋ Human verification barrier active: ${postSubmitChallenge.reason}`);
+          sawChallenge = true;
           if (typeof this.onStatusUpdate === 'function') {
             this.onStatusUpdate(`OTP/Verification required: Please complete verification in the browser window.`);
           }
@@ -1170,6 +1183,17 @@ class NaukriAgent {
         this.page.off('response', loginResponseHandler);
       }
     } catch (_) {}
+
+    this.activeChallenge = { active: false };
+
+    if (sawChallenge) {
+      return {
+        success: false,
+        requiresHumanAction: true,
+        isCaptchaRequired: true,
+        message: 'Naukri CAPTCHA / OTP verification timed out before completion. Please click Start Auto-Apply to try again and complete the verification shown.',
+      };
+    }
 
     return {
       success: false,
