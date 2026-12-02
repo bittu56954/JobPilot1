@@ -146,7 +146,8 @@ class NaukriAgent {
       }
 
       if (isProcessAlive) {
-        if (lockPid !== process.pid || lockInfo.instanceId !== this.instanceId) {
+        // In Docker containers, Node server is always PID 1; if lockPid === process.pid, reclaim stale lock from earlier attempt in same process
+        if (lockPid !== process.pid) {
           return {
             inUse: true,
             pid: lockPid,
