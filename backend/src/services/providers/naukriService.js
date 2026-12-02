@@ -657,7 +657,7 @@ class NaukriService {
                 isApiAuthorized: false,
                 encryptedNaukriUsername: null,
                 encryptedNaukriPassword: null,
-                statusNotice: 'Invalid credential, pls try again',
+                statusNotice: `Verification error: ${loginErr?.message || 'Browser session interrupted. Please try again.'}`,
                 lastUpdated: new Date(),
               }
             }
