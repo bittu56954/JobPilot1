@@ -151,36 +151,6 @@ router.post('/stop', async (req, res, next) => {
   }
 });
 
-// GET /api/naukri/challenge-screen - Live browser viewport frame for user CAPTCHA/OTP verification
-router.get('/challenge-screen', async (req, res, next) => {
-  try {
-    const result = await naukriService.getChallengeScreen(req.user._id);
-    res.status(200).json(result);
-  } catch (error) {
-    next(error);
-  }
-});
-
-// POST /api/naukri/challenge-action - Relay human user clicks or OTP typing to active Naukri browser
-router.post('/challenge-action', async (req, res, next) => {
-  try {
-    const result = await naukriService.sendChallengeAction(req.user._id, req.body || {});
-    res.status(200).json(result);
-  } catch (error) {
-    next(error);
-  }
-});
-
-// POST /api/naukri/cancel-connect - Cancel in-progress Naukri connection attempt
-router.post('/cancel-connect', async (req, res, next) => {
-  try {
-    const result = await naukriService.cancelPendingConnect(req.user._id);
-    res.status(200).json(result);
-  } catch (error) {
-    next(error);
-  }
-});
-
 // POST /api/naukri/verify-application/:id - Authoritatively check application status on Naukri
 router.post('/verify-application/:id', async (req, res, next) => {
   try {

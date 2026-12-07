@@ -34,7 +34,7 @@ const jobPlatformConnectionSchema = new mongoose.Schema(
     },
     authorizationStatus: {
       type: String,
-      enum: ['not_connected', 'connecting', 'challenge_required', 'connected', 'connection_failed', 'url_saved_only', 'pending_credentials', 'authorized', 'disconnected'],
+      enum: ['not_connected', 'connecting', 'connected', 'connection_failed', 'url_saved_only', 'pending_credentials', 'authorized', 'disconnected'],
       default: 'not_connected',
     },
     // Official API setup & requirements description

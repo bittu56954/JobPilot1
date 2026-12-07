@@ -234,23 +234,15 @@ class NaukriService {
 
     const hasStoredCredentials = Boolean(conn && conn.encryptedNaukriUsername && conn.encryptedNaukriPassword);
     const isConnected = Boolean(hasStoredCredentials && (conn.authorizationStatus === 'connected' || conn.authorizationStatus === 'authorized'));
-    const isChallengeActive = Boolean(sessionAlive && activeAgent?.activeChallenge?.active);
-    const effectiveAuthStatus = isChallengeActive
-      ? 'challenge_required'
-      : (conn?.authorizationStatus || 'not_connected');
 
     return {
       success: true,
       hasStoredCredentials,
       isConnected,
-      isChallengeActive,
-      challengeType: activeAgent?.activeChallenge?.type || '',
       hasActiveBrowserSession: sessionAlive,
       accountIdentifier: conn?.naukriAccountIdentifier || '',
-      authorizationStatus: effectiveAuthStatus,
-      statusNotice: isChallengeActive
-        ? (activeAgent.activeChallenge.reason || conn?.statusNotice || 'CAPTCHA verification required.')
-        : (conn?.statusNotice || ''),
+      authorizationStatus: conn?.authorizationStatus || 'not_connected',
+      statusNotice: conn?.statusNotice || '',
       naukriEnabled: Boolean(settings?.naukriEnabled),
       naukriScheduleEnabled: false, // Explicitly false: background schedulers disabled
       searchKeywords: settings?.naukriSearchKeywords || 'React Developer',
@@ -279,106 +271,6 @@ class NaukriService {
       password,
       identifier: conn.naukriAccountIdentifier,
     };
-  }
-
-  /**
-   * Serverless/Vercel HTTPS Credential Verification against official Naukri.com Central Login API.
-   * Performs genuine authentication check without requiring a local Chrome GUI binary.
-   */
-  async verifyCredentialsViaHttp(username, password) {
-    const https = require('https');
-    try {
-      // 1. Fetch fresh session cookies from Naukri login portal
-      const cookieHeader = await new Promise((resolve) => {
-        const req = https.get(
-          'https://www.naukri.com/nlogin/login',
-          {
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-            },
-            timeout: 8000,
-          },
-          (res) => {
-            const rawCookies = res.headers['set-cookie'] || [];
-            const cookieStr = rawCookies.map((c) => c.split(';')[0]).join('; ');
-            res.resume();
-            resolve(cookieStr);
-          }
-        );
-        req.on('error', () => resolve(''));
-        req.on('timeout', () => { req.destroy(); resolve(''); });
-      });
-
-      // 2. Authenticate directly against official Naukri central-login-services
-      const postData = JSON.stringify({ username, password });
-      const authRes = await new Promise((resolve, reject) => {
-        const options = {
-          hostname: 'www.naukri.com',
-          port: 443,
-          path: '/central-login-services/v1/login',
-          method: 'POST',
-          timeout: 10000,
-          headers: {
-            'Content-Type': 'application/json',
-            'Content-Length': Buffer.byteLength(postData),
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-            'Origin': 'https://www.naukri.com',
-            'Referer': 'https://www.naukri.com/nlogin/login',
-            'Cookie': cookieHeader,
-            'appid': '105',
-            'systemid': 'jobseeker',
-            'clientid': 'd3skt0p',
-            'x-requested-with': 'XMLHttpRequest',
-            'Accept': 'application/json',
-          },
-        };
-
-        const req = https.request(options, (res) => {
-          let data = '';
-          res.on('data', (chunk) => { data += chunk; });
-          res.on('end', () => resolve({ status: res.statusCode, data, cookies: res.headers['set-cookie'] || [] }));
-        });
-        req.on('error', (err) => reject(err));
-        req.on('timeout', () => { req.destroy(); reject(new Error('Naukri verification timeout')); });
-        req.write(postData);
-        req.end();
-      });
-
-      const bodyLower = (authRes.data || '').toLowerCase();
-
-      // 1. Authoritative success: HTTP 200 with valid Naukri login session
-      if (authRes.status === 200) {
-        return { success: true, message: 'Credentials verified via Naukri official authentication gateway.' };
-      }
-
-      // 2. CAPTCHA / Anti-Bot challenge from Naukri (403/406) -> NEVER auto-accept fake/unverified credentials!
-      if (
-        (authRes.status === 403 || authRes.status === 406) &&
-        (bodyLower.includes('captchasitekey') || bodyLower.includes('recaptcha') || bodyLower.includes('captcha'))
-      ) {
-        return {
-          success: false,
-          isInvalidCredentials: false,
-          isCaptchaRequired: true,
-          message: 'Naukri.com requires interactive CAPTCHA verification, which cannot run on Vercel serverless. Please connect via your local browser agent (localhost:5173) or verify without CAPTCHA block.',
-        };
-      }
-
-      // 3. Explicit Invalid Credentials / validation rejection (401 or 400)
-      if (
-        authRes.status === 401 ||
-        authRes.status === 400 ||
-        bodyLower.includes('invalid credentials') ||
-        bodyLower.includes('incorrect')
-      ) {
-        return { success: false, isInvalidCredentials: true, message: 'Invalid credential, pls try again' };
-      }
-
-      return { success: false, isInvalidCredentials: true, message: 'Invalid credential, pls try again' };
-    } catch (err) {
-      console.warn('[NaukriService] HTTP auth check error:', err.message);
-      return { success: false, isInvalidCredentials: false, message: 'Unable to reach Naukri authentication server. Please try again.' };
-    }
   }
 
   /**
@@ -420,132 +312,19 @@ class NaukriService {
 
     const masked = this.maskIdentifier(username);
 
-    // If running in Serverless Cloud Environment (e.g. Vercel), verify credentials genuinely via Naukri official HTTPS endpoint.
-    const isServerlessEnv = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.SERVERLESS_MODE === 'true');
-    if (isServerlessEnv) {
-      console.log(`[NaukriService] Serverless/Vercel mode: Verifying live credentials for ${masked} against Naukri.com...`);
-      const authVerify = await this.verifyCredentialsViaHttp(username, password);
-
-      if (!authVerify || !authVerify.success) {
-        const failMsg = authVerify?.message || 'Invalid credential, pls try again';
-        const isInvalidCreds = authVerify?.isInvalidCredentials !== false && !authVerify?.isCaptchaRequired;
-        console.warn(`[NaukriService] Serverless credential verification REJECTED for ${masked}: ${failMsg}`);
-        await JobPlatformConnection.findOneAndUpdate(
-          { userId, platformKey: 'naukri' },
-          {
-            $set: {
-              authorizationStatus: 'connection_failed',
-              isApiAuthorized: false,
-              encryptedNaukriUsername: null,
-              encryptedNaukriPassword: null,
-              naukriAccountIdentifier: masked,
-              statusNotice: failMsg,
-              lastUpdated: new Date(),
-            }
-          },
-          { upsert: true, new: true }
-        );
-
-        return {
-          success: false,
-          isInvalidCredentials: isInvalidCreds,
-          isCaptchaRequired: Boolean(authVerify?.isCaptchaRequired),
-          message: failMsg,
-        };
-      }
-
-      console.log(`[NaukriService] Serverless credential verification SUCCEEDED for ${masked}!`);
-      const encUsername = encrypt(username);
-      const encPassword = encrypt(password);
-
-      await JobPlatformConnection.findOneAndUpdate(
-        { userId, platformKey: 'naukri' },
-        {
-          $set: {
-            platformName: 'Naukri.com Login',
-            profileUrl: 'https://www.naukri.com/nlogin/login',
-            isProfileUrlSaved: true,
-            authorizationStatus: 'connected',
-            isApiAuthorized: true,
-            encryptedNaukriUsername: encUsername,
-            encryptedNaukriPassword: encPassword,
-            naukriAccountIdentifier: masked,
-            statusNotice: 'Naukri Account Connected Successfully',
-            lastUpdated: new Date(),
-          }
-        },
-        { upsert: true, new: true }
-      );
-
-      return {
-        success: true,
-        status: 'connected',
-        accountIdentifier: masked,
-        message: 'Naukri Account Connected Successfully',
-      };
-    }
-
     // If NaukriAgent is available, authenticate LIVE on Naukri.com to ensure credentials are valid
     if (NaukriAgent) {
-      // Automatically run headless on Linux/Docker cloud hosts without an X11 display; keep visible Chrome on local desktop
-      const isHeadlessContainer = Boolean(
-        process.env.RENDER ||
-        process.env.RAILWAY_ENVIRONMENT ||
-        process.env.FLY_APP_NAME ||
-        (process.platform === 'linux' && !process.env.DISPLAY)
-      );
-
-      const onChallengeDetected = async (challenge) => {
-        console.log(`[NaukriService] Challenge detected for ${masked}:`, challenge?.type, challenge?.reason);
-        try {
-          await JobPlatformConnection.findOneAndUpdate(
-            { userId, platformKey: 'naukri' },
-            {
-              $set: {
-                authorizationStatus: 'challenge_required',
-                isApiAuthorized: false,
-                statusNotice: challenge?.reason || 'Naukri requested CAPTCHA/OTP verification. Please complete it below.',
-                lastUpdated: new Date(),
-              }
-            }
-          );
-        } catch (chErr) {
-          console.warn('[NaukriService] Challenge DB update notice:', chErr.message);
-        }
-      };
-
-      const onStatusUpdate = async (statusMsg) => {
-        try {
-          await JobPlatformConnection.findOneAndUpdate(
-            { userId, platformKey: 'naukri', authorizationStatus: { $in: ['connecting', 'challenge_required'] } },
-            {
-              $set: {
-                statusNotice: statusMsg,
-                lastUpdated: new Date(),
-              }
-            }
-          );
-        } catch (_) { }
-      };
-
       if (!agent || !sessionAlive) {
         agent = new NaukriAgent({
           userId: userIdStr,
           email: username,
           password: password,
-          headless: isHeadlessContainer, // Visible on local desktop for OTP/CAPTCHA; headless in Linux Docker cloud
-          allowInteractiveChallengeInHeadless: true,
-          onChallengeDetected,
-          onStatusUpdate,
+          headless: false, // Launch visible Chrome as required so user can see and complete OTP/captcha if needed
           userDataDir,
         });
       } else {
         agent.email = username;
         agent.password = password;
-        agent.stopRequested = false;
-        agent.allowInteractiveChallengeInHeadless = true;
-        agent.onChallengeDetected = onChallengeDetected;
-        agent.onStatusUpdate = onStatusUpdate;
       }
 
       this.activeAgentSessions.set(userIdStr, agent);
@@ -566,9 +345,7 @@ class NaukriService {
             encryptedNaukriUsername: encUsername,
             encryptedNaukriPassword: encPassword,
             naukriAccountIdentifier: masked,
-            statusNotice: isHeadlessContainer
-              ? 'Connecting to Naukri.com... If CAPTCHA/OTP appears, it will display here shortly.'
-              : 'Connecting to Naukri.com... Please complete CAPTCHA/OTP in the opened Chrome window if prompted.',
+            statusNotice: 'Connecting to Naukri.com... Please complete CAPTCHA/OTP in the opened Chrome window if prompted.',
             lastUpdated: new Date(),
           }
         },
@@ -586,28 +363,7 @@ class NaukriService {
           const loginResult = await agent.login();
 
           if (!loginResult || !loginResult.success) {
-            if (loginResult?.stopped) {
-              await JobPlatformConnection.findOneAndUpdate(
-                { userId, platformKey: 'naukri' },
-                {
-                  $set: {
-                    authorizationStatus: 'not_connected',
-                    isApiAuthorized: false,
-                    encryptedNaukriUsername: null,
-                    encryptedNaukriPassword: null,
-                    statusNotice: 'Connection cancelled by user.',
-                    lastUpdated: new Date(),
-                  }
-                }
-              );
-              return;
-            }
-            const failNotice = (loginResult?.isCaptchaRequired || loginResult?.requiresHumanAction)
-              ? loginResult.message
-              : 'Invalid credential, pls try again';
             console.warn(`[NaukriService] Credential verification failed for ${masked}: ${loginResult?.message}`);
-            try { await agent.close(); } catch (_) {}
-            this.activeAgentSessions.delete(userIdStr);
             await JobPlatformConnection.findOneAndUpdate(
               { userId, platformKey: 'naukri' },
               {
@@ -616,7 +372,7 @@ class NaukriService {
                   isApiAuthorized: false,
                   encryptedNaukriUsername: null,
                   encryptedNaukriPassword: null,
-                  statusNotice: failNotice,
+                  statusNotice: 'Invalid credential, pls try again',
                   lastUpdated: new Date(),
                 }
               }
@@ -651,8 +407,6 @@ class NaukriService {
           });
         } catch (loginErr) {
           console.warn(`[NaukriService] Live login exception for ${masked}:`, loginErr.message);
-          try { await agent.close(); } catch (_) {}
-          this.activeAgentSessions.delete(userIdStr);
           await JobPlatformConnection.findOneAndUpdate(
             { userId, platformKey: 'naukri' },
             {
@@ -661,7 +415,7 @@ class NaukriService {
                 isApiAuthorized: false,
                 encryptedNaukriUsername: null,
                 encryptedNaukriPassword: null,
-                statusNotice: `Verification error: ${loginErr?.message || 'Browser session interrupted. Please try again.'}`,
+                statusNotice: 'Invalid credential, pls try again',
                 lastUpdated: new Date(),
               }
             }
@@ -745,7 +499,7 @@ class NaukriService {
         location: options.location || settings?.naukriLocation || '',
         experienceYears: dynamicExperience,
         maxApplications: options.maxJobs || 5,
-        minMatchThreshold: settings?.minMatchScore || 65,
+        minMatchThreshold: Math.min(settings?.minMatchScore || 65, 65),
       });
 
       this.activeAgentSessions.set(userIdStr, agent);
@@ -960,6 +714,20 @@ class NaukriService {
               } catch (notifErr) {
                 console.warn(`[NaukriService] Failed to create notification:`, notifErr.message);
               }
+
+              // Send confirmation email to the exact Naukri login email
+              try {
+                const { sendApplicationConfirmationEmail } = require('../emailService');
+                sendApplicationConfirmationEmail({
+                  toEmail: creds.username,
+                  jobTitle: rawJob.title,
+                  company: rawJob.company,
+                  location: rawJob.location,
+                  matchScore,
+                  referenceId: applyRes?.referenceId,
+                  jobUrl: genuineSourceUrl,
+                }).catch(() => {});
+              } catch (_) { }
             } else if (finalStatus === 'In Process — OTP Required' || finalStatus === 'Requires User Action') {
               try {
                 // Prevent duplicate toast spam for the same job and user
@@ -1048,8 +816,8 @@ class NaukriService {
     const userResume = await Resume.findOne({ userId, isDefault: true }).lean() || await Resume.findOne({ userId }).lean();
     const candidateTargetRoles = this.deriveCandidateTargetRoles(userResume, null);
 
-    // Locations pool: Work from Office hubs, Hybrid cities, and all India positions
-    const locationPool = ['', 'Bengaluru', 'Pune', 'Noida', 'Gurgaon', 'Hyderabad', 'Mumbai'];
+    // Locations pool: Prioritize Work from Office & Hybrid hubs across India, plus All India/Remote
+    const locationPool = ['Bengaluru', 'Hyderabad', 'Pune', 'Noida', 'Gurgaon', 'Mumbai', 'Chennai', 'Delhi NCR', ''];
 
     let cycleCount = 0;
     const intervalMs = 45 * 1000; // 45 seconds pause between continuous batches
@@ -1232,98 +1000,6 @@ class NaukriService {
       success: true,
       message: 'Naukri account disconnected successfully. Saved credentials purged and browser session closed.',
     };
-  }
-
-  /**
-   * Capture live viewport screenshot from user's active Naukri browser for interactive CAPTCHA/OTP completion.
-   */
-  async getChallengeScreen(userId) {
-    const userIdStr = String(userId);
-    const agent = this.activeAgentSessions.get(userIdStr);
-    if (!agent || !this.isSessionAlive(agent)) {
-      return { success: false, message: 'No active browser session found.' };
-    }
-
-    try {
-      const pages = agent.browser ? await agent.browser.pages() : [];
-      const targetPage = agent.page && !agent.page.isClosed() ? agent.page : pages[pages.length - 1];
-      if (!targetPage || targetPage.isClosed()) {
-        return { success: false, message: 'Browser page is currently unavailable.' };
-      }
-
-      const base64Img = await targetPage.screenshot({ type: 'jpeg', quality: 75, encoding: 'base64' });
-      const viewport = targetPage.viewport() || { width: 1280, height: 850 };
-
-      return {
-        success: true,
-        image: `data:image/jpeg;base64,${base64Img}`,
-        width: viewport.width || 1280,
-        height: viewport.height || 850,
-        challenge: agent.activeChallenge || { active: false },
-      };
-    } catch (err) {
-      return { success: false, message: `Unable to capture browser screen: ${err.message}` };
-    }
-  }
-
-  /**
-   * Relay real user click / keystroke / OTP input directly to their isolated Naukri browser session.
-   */
-  async sendChallengeAction(userId, { type, x, y, text, key }) {
-    const userIdStr = String(userId);
-    const agent = this.activeAgentSessions.get(userIdStr);
-    if (!agent || !this.isSessionAlive(agent)) {
-      return { success: false, message: 'No active browser session found.' };
-    }
-
-    try {
-      const pages = agent.browser ? await agent.browser.pages() : [];
-      const targetPage = agent.page && !agent.page.isClosed() ? agent.page : pages[pages.length - 1];
-      if (!targetPage || targetPage.isClosed()) {
-        return { success: false, message: 'Browser page is unavailable.' };
-      }
-
-      if (type === 'click' && typeof x === 'number' && typeof y === 'number') {
-        await targetPage.mouse.click(Math.round(x), Math.round(y));
-      } else if (type === 'type' && text !== undefined && text !== null) {
-        await targetPage.keyboard.type(String(text), { delay: 40 });
-      } else if (type === 'key' && key) {
-        await targetPage.keyboard.press(String(key));
-      }
-
-      await new Promise((r) => setTimeout(r, 450));
-      return await this.getChallengeScreen(userId);
-    } catch (err) {
-      return { success: false, message: `Action error: ${err.message}` };
-    }
-  }
-
-  /**
-   * Cancel an in-progress connection/CAPTCHA check cleanly.
-   */
-  async cancelPendingConnect(userId) {
-    const userIdStr = String(userId);
-    const agent = this.activeAgentSessions.get(userIdStr);
-    if (agent) {
-      agent.stopRequested = true;
-      agent.activeChallenge = { active: false };
-    }
-
-    await JobPlatformConnection.findOneAndUpdate(
-      { userId, platformKey: 'naukri', authorizationStatus: { $in: ['connecting', 'challenge_required'] } },
-      {
-        $set: {
-          authorizationStatus: 'not_connected',
-          isApiAuthorized: false,
-          encryptedNaukriUsername: null,
-          encryptedNaukriPassword: null,
-          statusNotice: 'Connection cancelled by user.',
-          lastUpdated: new Date(),
-        }
-      }
-    );
-
-    return { success: true, message: 'Pending connection cancelled.' };
   }
 
   /**

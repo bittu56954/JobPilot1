@@ -489,6 +489,9 @@ const Home = () => {
         </div>
       </section>
 
+      {/* FOUNDER & TECHNICAL PRODUCT ARCHITECT */}
+      <FounderProfile variant="detailed" />
+
       {/* SECTION 3: THE PROBLEM WE SOLVE */}
       <section className="section-padding">
         <div className="content-container">
@@ -938,9 +941,6 @@ const Home = () => {
           </div>
         </div>
       </section>
-
-      {/* SECTION 9: FOUNDER INTRODUCTION */}
-      <FounderProfile variant="detailed" />
 
       {/* SECTION 10: FAQ PREVIEW */}
       <section className="section-padding bg-subtle" id="faq">

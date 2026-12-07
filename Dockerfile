@@ -28,6 +28,6 @@ RUN npm install --omit=dev
 WORKDIR /app
 COPY backend ./backend
 
-EXPOSE 5000 7860
+EXPOSE 5000
 
 CMD ["node", "backend/src/server.js"]

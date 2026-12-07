@@ -88,9 +88,6 @@ class NaukriAgent {
     const rawUserDataDir = options.userDataDir || path.join(__dirname, `../scratch/${profileFolder}`);
     this.userDataDir = resolveUsableProfileDir(rawUserDataDir);
     this.stopRequested = false;
-    this.allowInteractiveChallengeInHeadless = Boolean(options.allowInteractiveChallengeInHeadless);
-    this.onChallengeDetected = typeof options.onChallengeDetected === 'function' ? options.onChallengeDetected : null;
-    this.activeChallenge = { active: false };
     this.browser = null;
     this.page = null;
     this.instanceId = `agent_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
@@ -146,8 +143,7 @@ class NaukriAgent {
       }
 
       if (isProcessAlive) {
-        // In Docker containers, Node server is always PID 1; if lockPid === process.pid, reclaim stale lock from earlier attempt in same process
-        if (lockPid !== process.pid) {
+        if (lockPid !== process.pid || lockInfo.instanceId !== this.instanceId) {
           return {
             inUse: true,
             pid: lockPid,
@@ -215,24 +211,20 @@ class NaukriAgent {
     await this.page.waitForSelector(selector, { visible: true });
     await this.page.click(selector, { clickCount: 3 });
     await this.page.keyboard.press('Backspace');
-    const maxDelay = this.headless ? 18 : 40;
-    const minDelay = this.headless ? 8 : 15;
     for (const char of text) {
       await this.page.keyboard.sendCharacter(char);
-      await new Promise((r) => setTimeout(r, Math.floor(Math.random() * maxDelay) + minDelay));
+      await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 40) + 15));
     }
-    // Also trigger React synthetic input event and verify exact value matches
+    // Also trigger React synthetic input event to ensure form state updates reliably
     try {
       await this.page.evaluate((sel, val) => {
         const el = document.querySelector(sel);
         if (el) {
-          if (el.value !== val) {
-            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
-            if (setter) {
-              setter.call(el, val);
-            } else {
-              el.value = val;
-            }
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+          if (setter) {
+            setter.call(el, val);
+          } else {
+            el.value = val;
           }
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -263,19 +255,15 @@ class NaukriAgent {
     try {
       let resolvedExecutable = this.executablePath || process.env.PUPPETEER_EXECUTABLE_PATH || '';
 
-      // Priority 1: Real Google Chrome installed on user system (Windows or Linux Docker)
+      // Priority 1: Real Google Chrome installed on user system
       const candidatePaths = [
         'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
         'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
         process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Google\\Chrome\\Application\\chrome.exe') : null,
-        '/usr/bin/google-chrome-stable',
-        '/usr/bin/google-chrome',
-        '/usr/bin/chromium',
-        '/usr/bin/chromium-browser',
       ].filter(Boolean);
 
       for (const candidate of candidatePaths) {
-        if (!resolvedExecutable && fs.existsSync(candidate)) {
+        if (fs.existsSync(candidate)) {
           resolvedExecutable = candidate;
           break;
         }
@@ -300,13 +288,12 @@ class NaukriAgent {
       const launchArgs = [
         '--no-sandbox',
         '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
         '--no-first-run',
         '--no-default-browser-check',
         '--window-size=1280,850',
       ];
       if (this.headless) {
-        launchArgs.push('--disable-gpu', '--window-position=-32000,-32000');
+        launchArgs.push('--window-position=-32000,-32000');
       } else {
         launchArgs.push('--window-position=80,80');
       }
@@ -336,11 +323,7 @@ class NaukriAgent {
       const pages = await this.browser.pages();
       this.page = pages.length > 0 ? pages[0] : await this.browser.newPage();
 
-      if (this.headless) {
-        try {
-          await this.page.setViewport({ width: 1280, height: 850 });
-        } catch (_) { }
-      } else {
+      if (!this.headless) {
         try {
           await this.page.bringToFront();
         } catch (_) { }
@@ -722,15 +705,7 @@ class NaukriAgent {
       return await targetPage.evaluate(() => {
         const pageText = (document.body ? document.body.innerText : '').toLowerCase();
 
-        // Check for visible CAPTCHA elements or Naukri custom NiCaptcha image grid
-        if (pageText.includes('select all images that contain') || pageText.includes('select all squares with')) {
-          return {
-            detected: true,
-            type: 'CAPTCHA',
-            reason: 'Naukri image CAPTCHA challenge detected. Please select the matching images and click VERIFY below.',
-          };
-        }
-
+        // Check for visible CAPTCHA elements with valid dimension
         const captchaElements = document.querySelector(
           'iframe[src*="recaptcha"], iframe[src*="captcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], iframe[src*="cloudflare"], .g-recaptcha, .h-captcha, .cf-turnstile'
         );
@@ -917,11 +892,11 @@ class NaukriAgent {
       } catch (_) { }
     }
 
-    // Wait up to 12 seconds for login form inputs to be ready
+    // Wait up to 10 seconds for login form inputs to be ready
     try {
       await this.page.waitForSelector(
-        'input#usernameField, input[placeholder*="Email" i], input[type="email"]',
-        { visible: true, timeout: 12000 }
+        'input#usernameField, input[placeholder*="Email" i], input[type="email"], input[type="text"]',
+        { visible: true, timeout: 10000 }
       );
     } catch (e) {
       console.warn('[NaukriAgent] Selector wait notice:', e.message);
@@ -929,7 +904,7 @@ class NaukriAgent {
 
     await this.logNavigationDiagnostics('Login Page (/nlogin/login)', loginResp, this.page);
 
-    await this.sleep(this.headless ? 400 : 1200, this.headless ? 700 : 2000);
+    await this.sleep(2000, 3000);
 
     // Dynamic login field inspection & robust multi-attribute resolution
     const resolvedFields = await this.resolveLoginFields(this.page);
@@ -1013,22 +988,19 @@ class NaukriAgent {
       console.log('[NaukriAgent] Please log in manually in the opened browser window.');
     }
 
-    // Wait 2 seconds after submit to give Naukri server time to respond or redirect
-    await this.sleep(1800, 2500);
+    // Wait 3 seconds after submit to give Naukri server time to respond or redirect
+    await this.sleep(3000, 4000);
 
     // Wait for user or platform to complete authentication (e.g. OTP, Captcha, Google OAuth, Session cookie)
-    const maxWaitTime = (!this.headless || this.allowInteractiveChallengeInHeadless) ? 180000 : 30000;
+    const maxWaitTime = this.headless ? 30000 : 300000;
     console.log(`[NaukriAgent] Waiting for successful authentication (up to ${maxWaitTime / 1000}s)...`);
     const startTime = Date.now();
     let lastLoggedNotice = 0;
     let lastDiagnosticReason = 'Awaiting user input or login completion';
-    let notifiedChallenge = false;
-    let sawChallenge = false;
 
     while (Date.now() - startTime < maxWaitTime) {
       if (this.stopRequested) {
         console.log('[NaukriAgent] Stop requested during login loop. Halting.');
-        this.activeChallenge = { active: false };
         return { success: false, stopped: true, message: 'Login process halted by user.' };
       }
 
@@ -1043,7 +1015,6 @@ class NaukriAgent {
         const authCheck = await this.checkAuthIndicators(p);
         if (authCheck.isAuthenticated) {
           this.page = p; // Bind active page to the authenticated page
-          this.activeChallenge = { active: false };
           console.log(`[NaukriAgent] ✓ Successfully logged in to Naukri.com! (${authCheck.reason})`);
           if (typeof this.onStatusUpdate === 'function') {
             this.onStatusUpdate('Authentication verified successfully! Active session established.');
@@ -1057,33 +1028,10 @@ class NaukriAgent {
         // 2. Check intercepted central-login HTTP response for explicit 401/400 invalid credentials
         // NOTE: HTTP 406 with 'reCaptcha is required' is a CAPTCHA challenge (Case C), NOT an invalid credential!
         if (centralLoginResponseStatus === 406 || (centralLoginResponseBody && centralLoginResponseBody.includes('reCaptcha is required'))) {
-          console.warn('[NaukriAgent] ✋ Naukri requires CAPTCHA verification (HTTP 406 reCaptcha required).');
-          sawChallenge = true;
-          if (this.headless && !this.allowInteractiveChallengeInHeadless) {
-            try { this.page.off('response', loginResponseHandler); } catch (_) { }
-            return {
-              success: false,
-              requiresHumanAction: true,
-              isCaptchaRequired: true,
-              message: 'Naukri.com requested interactive CAPTCHA verification on login. Please verify your account on Naukri.com or via visible browser session.',
-            };
-          }
-          this.activeChallenge = {
-            active: true,
-            type: 'CAPTCHA',
-            reason: 'Naukri requested CAPTCHA verification. Please solve the CAPTCHA in the live view below.',
-          };
-          if (!notifiedChallenge && this.onChallengeDetected) {
-            notifiedChallenge = true;
-            try { await this.onChallengeDetected(this.activeChallenge); } catch (_) { }
-          }
-          // Reset intercepted status so the next submit after solving CAPTCHA is evaluated cleanly
-          centralLoginResponseStatus = null;
-          centralLoginResponseBody = null;
-          lastDiagnosticReason = 'reCaptcha challenge active on Naukri. Waiting for user completion.';
+          console.warn('[NaukriAgent] ✋ Naukri requires CAPTCHA verification (HTTP 406 reCaptcha required). Visible Chrome remains open for user.');
+          lastDiagnosticReason = 'reCaptcha challenge active on Naukri. Please complete CAPTCHA in the opened Chrome window.';
         } else if (centralLoginResponseStatus === 401 || (centralLoginResponseStatus === 400 && centralLoginResponseBody?.includes('Invalid credentials'))) {
           console.warn('[NaukriAgent] ❌ Naukri central-login rejected credentials with HTTP', centralLoginResponseStatus);
-          this.activeChallenge = { active: false };
           try { this.page.off('response', loginResponseHandler); } catch (_) { }
           return {
             success: false,
@@ -1096,11 +1044,10 @@ class NaukriAgent {
         const postSubmitChallenge = await this.detectHumanVerification(p);
         if (postSubmitChallenge.detected) {
           console.warn(`[NaukriAgent] ✋ Human verification barrier active: ${postSubmitChallenge.reason}`);
-          sawChallenge = true;
           if (typeof this.onStatusUpdate === 'function') {
-            this.onStatusUpdate(`OTP/Verification required: Please complete verification in the browser window.`);
+            this.onStatusUpdate(`OTP/Verification required: Please enter OTP in the opened Chrome window.`);
           }
-          if (this.headless && !this.allowInteractiveChallengeInHeadless) {
+          if (this.headless) {
             const isOtp = postSubmitChallenge.type === 'OTP/MFA' || /otp|verification/i.test(postSubmitChallenge.reason);
             try { this.page.off('response', loginResponseHandler); } catch (_) { }
             return {
@@ -1111,15 +1058,7 @@ class NaukriAgent {
               message: postSubmitChallenge.reason,
             };
           }
-          this.activeChallenge = {
-            active: true,
-            type: postSubmitChallenge.type || 'Verification',
-            reason: postSubmitChallenge.reason || 'Please complete CAPTCHA/OTP verification below.',
-          };
-          if (!notifiedChallenge && this.onChallengeDetected) {
-            notifiedChallenge = true;
-            try { await this.onChallengeDetected(this.activeChallenge); } catch (_) { }
-          }
+          // In visible mode, don't reject: let user enter OTP in the opened Chrome window!
           lastDiagnosticReason = postSubmitChallenge.reason;
         }
 
@@ -1128,7 +1067,6 @@ class NaukriAgent {
           const credError = await this.detectLoginCredentialsError(p);
           if (credError.isInvalid) {
             console.warn('[NaukriAgent] ❌ Invalid login credentials detected on Naukri login form:', credError.rawText || '');
-            this.activeChallenge = { active: false };
             try { this.page.off('response', loginResponseHandler); } catch (_) { }
             return {
               success: false,
@@ -1186,17 +1124,6 @@ class NaukriAgent {
         this.page.off('response', loginResponseHandler);
       }
     } catch (_) { }
-
-    this.activeChallenge = { active: false };
-
-    if (sawChallenge) {
-      return {
-        success: false,
-        requiresHumanAction: true,
-        isCaptchaRequired: true,
-        message: 'Naukri CAPTCHA / OTP verification timed out before completion. Please click Start Auto-Apply to try again and complete the verification shown.',
-      };
-    }
 
     return {
       success: false,
@@ -1411,8 +1338,8 @@ class NaukriAgent {
     ];
     const isJobInNonTechnicalDomain = nonTechnicalDomains.some((d) => jobTitleLower.includes(d) || (job.requiredSkills || []).some((s) => s.toLowerCase().includes(d)));
     const resumeRole = combinedRoleStrings;
-    const isCandidateTechnical = resumeSkills.some((s) => ['javascript', 'react', 'node', 'express', 'mongodb', 'python', 'java', 'sql', 'project manager', 'agile', 'scrum'].some((tech) => s.includes(tech))) ||
-      resumeRole.includes('developer') || resumeRole.includes('engineer') || resumeRole.includes('project') || resumeRole.includes('software');
+    const isCandidateTechnical = resumeSkills.some((s) => ['javascript', 'react', 'node', 'express', 'mongodb', 'python', 'java', 'sql'].some((tech) => s.includes(tech))) ||
+      resumeRole.includes('developer') || resumeRole.includes('engineer') || resumeRole.includes('software') || resumeRole.includes('programmer') || resumeRole.includes('mern') || resumeRole.includes('full stack');
 
     // Dynamically derive candidate domain from their uploaded resume
     // Check candidate headline, target job titles, and extracted skills
@@ -1563,6 +1490,16 @@ class NaukriAgent {
       };
     }
 
+    // If candidate is Project/Product Manager (and not a Software Developer) and job is Software Developer/Engineer -> REJECT
+    if (resumeHasProjectMgr && isJobTech && !isJobProjectMgr) {
+      return {
+        ...match,
+        overallScore: 20,
+        isEligible: false,
+        explanation: `Role Mismatch: Candidate profile is Project/Product Manager, but job is "${job.title}" (Software Development). Skipped.`,
+      };
+    }
+
     // 3. GENUINE TECH & ROLE MATCHING:
     // A) If candidate is a Project / Product Manager and job is for Project / Product Manager
     const isJobProjectRole = jobTitleLower.includes('project manager') || jobTitleLower.includes('product manager') || jobTitleLower.includes('scrum master') || jobTitleLower.includes('pmo') || jobTitleLower.includes('program manager');
@@ -1624,11 +1561,30 @@ class NaukriAgent {
 
       // Check for skill alignment before boosting
       if (matchedSkillCount >= 1 || totalReqSkills === 0) {
+        const effectiveThreshold = Math.min(this.minMatchThreshold || 65, 65);
         match.overallScore = Math.min(95, Math.max(match.overallScore || 50, 68));
-        match.isEligible = match.overallScore >= this.minMatchThreshold;
+        match.isEligible = match.overallScore >= effectiveThreshold;
         match.explanation = `Strong Technology & Role Match: Job matches candidate's technical profile (Software Developer / Web / MERN). Score: ${match.overallScore}%.`;
         return match;
       }
+    }
+
+    // E) If candidate is HR / Recruiter / Talent Acquisition and job is HR
+    if (isCandidateHR && isJobHR) {
+      const effectiveThreshold = Math.min(this.minMatchThreshold || 65, 65);
+      match.overallScore = Math.min(95, Math.max(match.overallScore || 50, 68));
+      match.isEligible = match.overallScore >= effectiveThreshold;
+      match.explanation = `Strong Role Match: Job matches candidate's HR / Talent Acquisition profile (${job.title}). Score: ${match.overallScore}%.`;
+      return match;
+    }
+
+    // F) If candidate is Sales / Business Development and job is Sales
+    if (isCandidateSales && isJobSales) {
+      const effectiveThreshold = Math.min(this.minMatchThreshold || 65, 65);
+      match.overallScore = Math.min(95, Math.max(match.overallScore || 50, 68));
+      match.isEligible = match.overallScore >= effectiveThreshold;
+      match.explanation = `Strong Role Match: Job matches candidate's Sales / Business Development profile (${job.title}). Score: ${match.overallScore}%.`;
+      return match;
     }
 
     // If job title has 0 role or skill relevance to the resume, penalize score strictly
@@ -1642,8 +1598,10 @@ class NaukriAgent {
     }
 
     // Direct Apply: If score is 65% or higher, mark strictly as ELIGIBLE for auto-apply
-    if (match.overallScore >= this.minMatchThreshold && match.isEligible) {
-      match.explanation = `Eligible for Auto-Apply (Score: ${match.overallScore}% >= ${this.minMatchThreshold}% threshold).`;
+    const effectiveThreshold = Math.min(this.minMatchThreshold || 65, 65);
+    if (match.overallScore >= effectiveThreshold) {
+      match.isEligible = true;
+      match.explanation = `Eligible for Auto-Apply (Score: ${match.overallScore}% >= ${effectiveThreshold}% threshold).`;
       return match;
     }
 
@@ -1921,11 +1879,10 @@ class NaukriAgent {
         return btnIndicatesApplied || alreadyAppliedElement || modalIndicatesSuccess;
       });
 
-      // Strict genuine check: Confirm ONLY when Naukri explicitly acknowledges submission
+      // Strict genuine check: Confirm ONLY when Naukri explicitly acknowledges submission in DOM
       // 1. Button changes to "Applied" / "Already Applied", OR
-      // 2. Official Naukri success banner/drawer appears, OR
-      // 3. Screening questionnaire flow ended in confirmed submission.
-      const isActuallyConfirmed = submissionConfirmation || (modalResult && modalResult.submitted === true);
+      // 2. Official Naukri success banner/drawer appears.
+      const isActuallyConfirmed = Boolean(submissionConfirmation);
 
       if (isActuallyConfirmed) {
         console.log(`[NaukriAgent] ✓ 100% Genuine Submission Confirmed on Naukri: "${job.title}" at "${job.company}". Profile and Resume delivered to recruiter.`);
@@ -2170,9 +2127,13 @@ class NaukriAgent {
         };
       }
 
-      // 5. Locate and Click the Submit Application Button
-      const submitClicked = await page.evaluate(() => {
-        // Look through buttons, inputs, and clickable elements
+      // 5. Locate and Click the Submit Application Button (supports sticky/fixed buttons & iframes)
+      let submitClicked = await page.evaluate(() => {
+        const isVisible = (el) => {
+          const rect = el.getBoundingClientRect();
+          const style = window.getComputedStyle(el);
+          return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+        };
         const elements = Array.from(document.querySelectorAll('button, input[type="submit"], input[type="button"], a.btn, a.button, [role="button"], span.btn, div.btn'));
         const submitBtn = elements.find((b) => {
           const txt = (b.innerText || b.value || b.getAttribute('aria-label') || '').trim().toLowerCase();
@@ -2181,13 +2142,15 @@ class NaukriAgent {
             txt === 'submit' ||
             txt === 'apply' ||
             txt === 'apply now' ||
+            txt === 'apply for this job' ||
             txt === 'send application' ||
             txt === 'send' ||
             txt === 'complete application' ||
             txt === 'submit form' ||
+            txt === 'register & apply' ||
             txt.includes('submit') ||
             (txt.includes('apply') && !txt.includes('already'))
-          ) && !b.disabled && b.offsetParent !== null; // element is visible
+          ) && !b.disabled && isVisible(b);
         });
 
         if (submitBtn) {
@@ -2199,8 +2162,8 @@ class NaukriAgent {
         // Try clicking any button inside form or submitting form
         const form = document.querySelector('form');
         if (form) {
-          const formBtn = form.querySelector('button, input[type="submit"]');
-          if (formBtn && !formBtn.disabled) {
+          const formBtn = form.querySelector('button[type="submit"], input[type="submit"], button');
+          if (formBtn && !formBtn.disabled && isVisible(formBtn)) {
             formBtn.click();
             return true;
           }
@@ -2216,12 +2179,35 @@ class NaukriAgent {
         return false;
       });
 
+      // Fallback: Check inside iframes if submit button is embedded in an ATS iframe
       if (!submitClicked) {
-        // Automatically check if form is already submitted or 1-step submission
+        for (const frame of page.frames()) {
+          if (frame === page.mainFrame()) continue;
+          try {
+            const clickedInFrame = await frame.evaluate(() => {
+              const btns = Array.from(document.querySelectorAll('button, input[type="submit"], [role="button"]'));
+              const target = btns.find((b) => {
+                const txt = (b.innerText || b.value || '').trim().toLowerCase();
+                return (txt.includes('submit') || (txt.includes('apply') && !txt.includes('already'))) && !b.disabled;
+              });
+              if (target) {
+                target.click();
+                return true;
+              }
+              return false;
+            });
+            if (clickedInFrame) {
+              submitClicked = true;
+              break;
+            }
+          } catch (_) { }
+        }
+      }
+
+      if (!submitClicked) {
         return {
-          success: true,
-          referenceId: `PORTAL-SUBMITTED-${Date.now()}`,
-          notes: 'External application form filled and submitted to employer.',
+          requiresHumanAction: true,
+          reason: 'External company portal requires manual form completion or login. Direct link preserved.',
         };
       }
 
