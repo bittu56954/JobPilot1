@@ -569,12 +569,20 @@ class NaukriService {
         const jobDescription = (rawJob.description && rawJob.description.trim()) ||
           `${rawJob.title} at ${rawJob.company}${rawJob.location ? ' - ' + rawJob.location : ''}. Required skills: ${(rawJob.requiredSkills && rawJob.requiredSkills.join(', ')) || 'Software Development'}.`;
 
+        const combinedWpText = `${rawJob.title || ''} ${rawJob.location || ''} ${jobDescription}`.toLowerCase();
+        const detectedWorkplaceType = combinedWpText.includes('hybrid')
+          ? 'hybrid'
+          : (combinedWpText.includes('remote') || combinedWpText.includes('work from home') || combinedWpText.includes('wfh'))
+            ? 'remote'
+            : 'on-site';
+
         jobRecord = await Job.create({
           source: 'naukri',
           sourceJobId: rawJob.sourceJobId,
           title: rawJob.title,
           company: rawJob.company,
           location: rawJob.location || 'India',
+          workplaceType: detectedWorkplaceType,
           description: jobDescription,
           requiredSkills: rawJob.requiredSkills || [],
           sourceUrl: genuineSourceUrl,
